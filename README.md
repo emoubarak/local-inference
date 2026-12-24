@@ -50,6 +50,24 @@ python3 page/server.py                        # the page on http://127.0.0.1:843
 
 Every setting is described in [docs/instance.md](docs/instance.md).
 
+## Scope
+
+- Owns the GPU and RAM reservations of one machine, unloading under RAM pressure, and the status page.
+- Does not serve models or download them. llama-swap and llama.cpp do the serving.
+- Needs Linux, systemd user services, `nvidia-smi` and llama-swap.
+- Works with ComfyUI, pi, opencode and an ntfy-style notify URL if present. Without them, the catalog, plugins and alerts are absent.
+
+## Data sources
+
+Links checked 2026-12-24.
+
+- GPU and its processes: local `nvidia-smi`.
+- Memory, processes and locks: local `/proc`.
+- Models: the local [llama-swap](https://github.com/mostlygeek/llama-swap) HTTP API.
+- Services and logs: local `systemctl` and `journalctl`.
+- Speeds, levels and catalog: your data files, the ComfyUI queue and model folder.
+- Alerts, if `[notify] url` is set: an HTTP POST with the [ntfy](https://docs.ntfy.sh/publish/) format.
+
 ## Tests
 
 `python3 -m unittest discover -s tests`: the arbiter runs against a fake llama-swap, a fake `/proc/meminfo`, fake
