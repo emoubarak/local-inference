@@ -47,7 +47,8 @@ preempt_s = 120
 
 # Optional guard: agents that run on the local model may not switch it.
 # [[guarded_agents]]
-# match = "/opencode"
+# match = "/opencode/"             # substring of the command line
+# comm = "opencode"                # exact process name
 # name = "opencode"
 # [agent_guard]
 # exempt = []

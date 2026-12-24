@@ -19,10 +19,11 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 | `[sessions]` | `process_names`: parent processes that own a reservation (`release` without id) |
 | `[paths]` | `run`, `state`, `pin`, `meminfo`, `psi`, `cgroup`, `systemctl`, `systemd_run`, `journalctl`, `unit` |
 | `[notify]` | `url` (ntfy-style POST, `${VAR}` read from `env_file`), `env_file`, `host_name`, `boot_report_after_s`. Off without `url` |
-| `[[guarded_agents]]`, `[agent_guard]` | Agents (running on the local model) that may not run, take, pin or auto. `match`, `name`; `exempt`, `may_use_remote_models`, `remote_model_regex` |
+| `[[guarded_agents]]`, `[agent_guard]` | Agents (running on the local model) that may not run, take, pin or auto. `name`, `match` (substring of the command line), `comm` (exact process name); `exempt`, `may_use_remote_models`, `remote_model_regex` |
 | `[[borrow]]` | Exception to the guard for `run`: `command_regex`, and for a temporary script `script_contains`, `script_excludes` |
 | `[compat.commands]`, `[compat.options]` | Other names for commands and options, for existing scripts |
 | `[compat.json_keys]` | Extra key names added to `status --json` |
+| `[compat.python]` | Extra function names for scripts that import `egpu` |
 
 Most values also have an environment override (`EGPU_SWAP`, `EGPU_RUN`, `EGPU_MEMINFO`, `EGPU_NVSMI`, ...); see the
 top of `egpu`.

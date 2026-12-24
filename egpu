@@ -146,7 +146,8 @@ CGROUP = setting("EGPU_CGROUP", "paths", "cgroup", "") or \
 RECLAIM_EXCLUDE = re.compile(section("reclaim").get("exclude", r"llama-swap|egpu|llama-server"), re.I)
 KILL_PATTERNS = [re.compile(p) for p in section("kill").get("patterns", [])]
 SESSION_NAMES = tuple(section("sessions").get("process_names", ["claude"]))
-AGENTS = [(a["match"], a["name"]) for a in CONF.get("guarded_agents", [])]   # agents that may not switch models
+# agents that may not switch models: (substring of the command line, exact process name, name)
+AGENTS = [(a.get("match"), a.get("comm"), a["name"]) for a in CONF.get("guarded_agents", [])]
 
 
 # ---- optional guard: an agent running on the local model cannot switch the local model ---------------------------
@@ -170,8 +171,8 @@ def local_agent(pid=None):
             return found
         if any(x in cmd for x in cfg.get("exempt", [])):
             return found
-        for match, name in AGENTS:
-            if match in cmd or comm == match:
+        for match, process, name in AGENTS:
+            if (match and match in cmd) or (process and comm == process):
                 if name in cfg.get("may_use_remote_models", []):
                     if remote and remote.search(cmd):
                         return ""
@@ -1463,7 +1464,9 @@ def translate_argv(argv):
     compat = section("compat")
     if head:
         head[0] = compat.get("commands", {}).get(head[0], head[0])
-    head[1:] = [compat.get("options", {}).get(x, x) for x in head[1:]]
+    for i in range(1, len(head)):                       # "--old value" and "--old=value"
+        option, sep, value = head[i].partition("=")
+        head[i] = compat.get("options", {}).get(option, option) + sep + value
     if len(head) > 1 and head[0] in ("pin", "wait", "launch", "guard"):
         head[1] = ALIASES.get(head[1], head[1])
     return head + tail
@@ -1519,6 +1522,11 @@ def main(argv=None):
     if a.cmd == "wait":
         return wait_slot(a.slot, a.max)
     return COMMANDS[a.cmd](a)
+
+
+# [compat.python]: extra names for functions, for scripts that import this file (old name = current name)
+for _old, _new in section("compat").get("python", {}).items():
+    globals().setdefault(_old, globals()[_new])
 
 
 if __name__ == "__main__":

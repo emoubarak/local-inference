@@ -1,6 +1,6 @@
 """egpu against a fake llama-swap, fake RAM, a fake nvidia-smi and a simulated clock. No GPU, no systemd needed:
 python3 -m unittest discover -s tests"""
-import importlib.machinery, importlib.util, json, os, shutil, sys, tempfile, threading, unittest
+import importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
 import urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -110,6 +110,7 @@ class Base(unittest.TestCase):
         self.pressure(0)
         self.swap.guard = lambda slot: self.e.cmd_guard(type("A", (), {"slot": slot})()) != 0
         self.killed = []
+        self.real_model_pids = self.e.model_pids
         self.e.model_pids = lambda: [424242] if self.swap.loaded in BY_SLOT.values() else []
 
         def kill(st=None):
@@ -386,6 +387,69 @@ class Outside(Base):
         self.assertEqual(self.swap.loaded, MAIN)
 
 
+class Machine(Base):
+    """Kill target selection, RAM reclaim and silent /slots, without sending any signal."""
+    extra_config = """
+[kill]
+patterns = ['^llama-server .*main-model', '^python[0-9.]* \\S*serve/server\\.py .*--engine x( |$)']
+"""
+
+    def test_only_the_server_is_a_kill_target_not_a_shell_quoting_it(self):
+        spawn = lambda argv0, *args: subprocess.Popen([argv0, *args], executable="/bin/sh", stdin=subprocess.PIPE)
+        server = spawn("llama-server", "-s", "--", "main-model")
+        quoting = spawn("bash", "-s", "--", "llama-server --model main-model")
+        try:
+            found = []
+            for _ in range(100):
+                found = self.real_model_pids()
+                if server.pid in found:
+                    break
+            self.assertIn(server.pid, found)
+            self.assertNotIn(quoting.pid, found)
+        finally:
+            for p in (server, quoting):
+                p.stdin.close()
+                p.wait()
+
+    def cgroup(self, name, anon_mb):
+        d = os.path.join(self.d, "cgroup", "app.slice", name)
+        os.makedirs(d)
+        with open(os.path.join(d, "memory.stat"), "w") as fh:
+            fh.write(f"anon {anon_mb << 20}\n")
+        open(os.path.join(d, "memory.reclaim"), "w").close()
+        return os.path.join(d, "memory.reclaim")
+
+    def test_reclaim_skips_models_and_needs_free_swap(self):
+        idle, model = self.cgroup("idle.service", 1000), self.cgroup("llama-swap.service", 4000)
+        with open(self.mem, "w") as fh:
+            fh.write("MemAvailable: 8388608 kB\nSwapFree: 0 kB\n")
+        self.e.free_ram(3)
+        self.assertEqual(os.path.getsize(idle), 0)
+        with open(self.mem, "w") as fh:
+            fh.write("MemAvailable: 8388608 kB\nSwapFree: 33554432 kB\n")
+        self.e.free_ram(3)
+        with open(idle) as fh:
+            self.assertEqual(int(fh.read()), 3 << 30)
+        self.assertEqual(os.path.getsize(model), 0)
+
+    def test_silent_slots_count_as_busy_for_ten_minutes(self):
+        o = {"model": MAIN, "state": "ready", "proxy": "http://127.0.0.1:1"}
+        self.assertTrue(self.e.in_flight(o))
+        self.t[0] += 599
+        self.assertTrue(self.e.in_flight(o))
+        self.t[0] += 2
+        self.assertFalse(self.e.in_flight(o))
+
+    def test_endless_requests_are_cut_after_the_preempt_delay(self):
+        self.steps()
+        self.swap.busy = True
+        self.lease("gpu")
+        self.steps(40)                                   # 200 s: urgent, still waiting for the request
+        self.assertEqual(self.swap.loaded, MAIN)
+        self.steps(20)
+        self.assertIsNone(self.swap.loaded)
+
+
 class Compat(Base):
     extra_config = """
 [aliases]
@@ -401,6 +465,7 @@ reason = "raison"
 
     def test_command_slot_and_option_aliases(self):
         self.assertEqual(self.e.translate_argv(["epingle", "quick", "--raison", "x"]), ["pin", "fast", "--reason", "x"])
+        self.assertEqual(self.e.translate_argv(["avec", "gpu", "--raison=x"]), ["run", "gpu", "--reason=x"])
         self.assertEqual(self.e.translate_argv(["avec", "gpu", "--", "tool", "--raison"]),
                          ["run", "gpu", "--", "tool", "--raison"])
 
@@ -411,8 +476,11 @@ reason = "raison"
 
 class Agents(Base):
     extra_config = """
+[compat.python]
+local_free = "available"
 [[guarded_agents]]
-match = "test_egpu"
+match = "no-such-path"
+comm = "nope"
 name = "fake-agent"
 [sessions]
 process_names = ["no-such-session"]
@@ -421,7 +489,12 @@ command_regex = "generate\\\\.py .*--internal"
 """
 
     def test_guarded_agent_is_refused(self):
-        self.e.AGENTS = [(os.path.basename(open("/proc/self/cmdline", "rb").read().split(b"\0")[0].decode()), "fake-agent")]
+        with open("/proc/self/comm") as fh:
+            comm = fh.read().strip()
+        self.e.AGENTS = [(None, "no-such-process", "fake-agent")]
+        self.assertEqual(self.e.local_agent(), "")
+        self.assertIs(self.e.local_free, self.e.available)
+        self.e.AGENTS = [(None, comm, "fake-agent")]           # recognised by process name
         self.assertEqual(self.e.local_agent(), "fake-agent")
         with self.assertRaises(SystemExit) as c:
             self.e.refuse_local_agent("egpu pin")

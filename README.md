@@ -25,7 +25,8 @@ llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/
 
 ```sh
 git clone https://github.com/emoubarak/local-inference ~/local-inference
-mkdir -p ~/.config/egpu
+mkdir -p ~/.config/egpu ~/.config/systemd/user ~/.local/bin
+ln -s ~/local-inference/egpu ~/.local/bin/egpu
 cp ~/local-inference/config/egpu.example.toml ~/.config/egpu/config.toml   # set your llama-swap model ids
 cp ~/local-inference/systemd/egpu.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now egpu
@@ -52,11 +53,11 @@ Every setting is described in [docs/instance.md](docs/instance.md).
 ## Design choices
 
 - One state file on tmpfs and one transition lock: the daemon and the commands share them, and each step does at most
-  one action. A command killed half way leaves nothing to repair.
+  one action.
 - A reservation is a `flock` held by a live process, so a crashed owner releases it. Programs started by `egpu run`
   live in a systemd scope that is stopped with the reservation.
 - One refusal rule serves llama-swap's guard, the daemon and pins, so one never loads what another refuses.
-- No automatic switching between declared models: reloading a large model costs more than it saves.
+- No automatic switching between declared models: what is loaded stays until a client or a pin asks for another.
 - The arbiter reads only the `is_processing` flag of `/slots`, never request contents.
 
 ## Limits
