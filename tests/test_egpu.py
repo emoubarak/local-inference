@@ -1029,6 +1029,7 @@ hold = "pin"
 [compat.json_keys]
 gpu = "card"
 slot = "which"
+wanted = "target"
 until = "upto"
 reason = "because"
 expected = "awaited"
@@ -1089,7 +1090,8 @@ class Compat(Base):
         with open(os.path.join(self.e.RUN, "old-pin.json")) as fh:
             self.assertEqual(json.load(fh), {"which": "nothing", "upto": None, "because": "r"})
         d = self.e.public(self.e.status())
-        self.assertEqual((d["card"], d["wanted"], d["pin"]["which"]), ("main", "nothing", "nothing"))
+        self.assertEqual((d["card"], d["target"], d["pin"]["which"]), ("main", "nothing", "nothing"))
+        self.assertEqual((d["wanted"], d["pin"]["slot"]), ("none", "none"))     # the engine's keys keep its values
         self.assertIn("fast_not_before", d)
 
     def test_importers_keep_their_names(self):

@@ -22,11 +22,37 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 | `[[guarded_agents]]`, `[agent_guard]` | Agents (running on the local model) that may not run, take, pin or auto. `name`, `match` (substring of the command line), `comm` (exact process name); `exempt`, `may_use_remote_models`, `remote_model_regex` |
 | `[[borrow]]` | Exception to the guard for `run`: `command_regex`, and for a temporary script `script_contains`, `script_excludes` |
 | `[compat.commands]`, `[compat.options]` | Other names for commands and options, for existing scripts |
-| `[compat.json_keys]` | Extra key names added to `status --json` |
-| `[compat.python]` | Extra function names for scripts that import `egpu` |
+| `[compat.json_keys]` | `engine = "old"` key names, added to `status --json` next to the engine's own |
+| `[compat.json_values]` | `engine = "old"` values of `slot` and `wanted`, used under the old key names only |
+| `[compat.rest_keys]` | Flat keys for a slot's rest, as templates: `until = "{slot}_until"`, `why = "{slot}_why"` |
+| `compat.disk_keys` | `true`: state, pin and lease files are written and read with the old keys and values |
+| `[compat.files]` | Old names of `state`, `pin`, `leases`, `busy`, `floor`, `refused`, `request` in the run directory, so reservations and pins taken before a change of engine stay valid |
+| `[compat.observe]` | Old names of `model` and `state` in the observation passed to importers |
+| `[compat.python]` | Extra function names for scripts that import `egpu`: `old = "engine_name"` |
+| `[compat.constants]` | Extra module attributes those scripts read |
 
 Most values also have an environment override (`EGPU_SWAP`, `EGPU_RUN`, `EGPU_MEMINFO`, `EGPU_NVSMI`, ...); see the
 top of `egpu`.
+
+## Measurements
+
+`page/perf_bench.py` measures llama-swap models (writing, reading, agent session, multiplications, load time, peak
+VRAM) into the `perf` file of the page. Run it under `egpu usage`, which waits for the card and lets llama-swap load
+the model:
+
+```
+egpu usage -- python3 page/perf_bench.py --out ~/.local/share/egpu/perf.json --if-changed main-model fast-model
+```
+
+A measurements file may hold more fields (engine, quantization, quality tables, an upgrade log: `updates`, `gates`,
+`quality`); another program can write it and name its own `perf_script`.
+
+## Editor agents
+
+- `plugins/pi/context-window.ts` and `plugins/opencode/context-window/` give pi and opencode the context window the
+  local server really serves. Symlink the pi file into `~/.pi/agent/extensions/`; declare the opencode folder in its
+  `plugins`. `PI_CONTEXT_WINDOW=0` / `OPENCODE_CONTEXT_WINDOW=0` disable them.
+- `plugins/pi/bash-timeout.ts`: a default timeout for pi's bash tool (`PI_BASH_TIMEOUT_S`, 120).
 
 ## Page
 
@@ -49,7 +75,7 @@ optional, and a part whose data is absent is not shown.
 | `face_swap` | `{"name", "use", "dirs"}`: a library entry shown when the folders exist |
 | `engines` | Process names counted as inference engines outside llama-swap |
 | `gpu_label`, `igpu_label`, `series`, `timezone` | Labels, chart colours `[[model id, "s1"]]`, time zone of the times shown |
-| `logos` | A JavaScript file defining `const LOGOS = {name: {d, c}}` (model and client logos; none shipped) |
+| `logos` | A JavaScript file that sets `window.LOGOS = {name: {d, c}}` (model and client logos; none shipped) |
 | `icons_dir` | Folder with `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` |
 | `hub_origin` | Origin of a page that frames this one and sends `{hub: "theme", theme}` messages. Off when empty |
 

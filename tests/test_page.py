@@ -1,5 +1,5 @@
 """The page server against the fake llama-swap: status JSON, load / unload / auto, /api/gpu-busy and the refusals."""
-import importlib.util, json, os, sys, threading, unittest, urllib.error, urllib.request
+import importlib.util, json, os, sys, threading, time, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -59,6 +59,30 @@ class Page(t.Base):
         self.assertEqual(self.call("/api/llama/auto", "POST")[0], 403)
         self.assertEqual(self.call("/api/status", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(json.loads(self.call("/api/logs/llama")[1]), {"logs": "demo log line"})
+
+    def test_old_words_do_not_reach_the_diagram(self):
+        """With [compat] json_values, a pin to "none" and a waiting reservation still read as the engine's "none"."""
+        with open(self.e.CONFIG_PATH) as fh:
+            config = fh.read()
+        with open(self.e.CONFIG_PATH, "w") as fh:
+            fh.write(config + t.OLD_WORDS)
+        e = t.load_egpu("egpu_old_words")
+        e.write_pin({"slot": "none", "until": None, "reason": "r"})
+        d = self.page.egpu_etat()
+        self.assertEqual((d["wanted"], d["pin"]["slot"], d["target"]), ("none", "none", "nothing"))
+        self.swap.loaded = t.LONG
+        live = json.loads(self.call("/api/status")[1])["live"]
+        self.assertNotIn("nothing", json.dumps(live))
+
+    def test_times_in_the_configured_zone(self):
+        self.page.CFG["timezone"] = "Pacific/Kiritimati"
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+        self.addCleanup(lambda: (os.environ.pop("TZ"), time.tzset()))
+        self.assertEqual(self.page.shown_timer("Fri 2026-12-04 01:30:00 UTC"), "Fri 2026-12-04 15:30:00")
+        self.assertEqual(self.page.shown_times("no Long before 01:30)"), "no Long before 15:30)")
+        self.page.CFG.pop("timezone")
+        self.assertEqual(self.page.shown_times("before 01:30"), "before 01:30")
 
     def test_gpu_busy(self):
         self.assertEqual(json.loads(self.call("/api/gpu-busy")[1]), {"busy": False, "why": []})

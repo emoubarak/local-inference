@@ -4,7 +4,7 @@ llama-swap models (load, unload), the egpu arbiter, services (start, stop, journ
 benchmarks, levels and an image/video model catalog. Everything machine-specific comes from the page config
 ($EGPU_PAGE_CONFIG or ~/.config/egpu/page.json, see docs/instance.md). The browser only sends a configured id and a
 known action. It has no authentication: keep it on 127.0.0.1 or a private network."""
-import datetime, importlib.util, json, os, re, sys, threading, time, urllib.parse, urllib.request
+import datetime, importlib.util, json, os, re, sys, threading, time, urllib.parse, urllib.request, zoneinfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
@@ -74,6 +74,32 @@ def llama_gpus():
     except Exception:
         return {}
 
+def zone():
+    name = CFG.get("timezone")
+    return zoneinfo.ZoneInfo(name) if name else None
+
+
+def shown_timer(ts):
+    """A systemd timestamp (host time) as the same "Day date time" text in the configured time zone."""
+    tz, m = zone(), re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", ts or "")
+    if not tz or not m:
+        return ts
+    t = datetime.datetime.strptime(m.group(0), "%Y-%m-%d %H:%M:%S").astimezone(tz)
+    return t.strftime("%a %Y-%m-%d %H:%M:%S")
+
+
+def shown_times(text):
+    """The HH:MM the arbiter writes in its reasons (host time), in the configured time zone."""
+    tz = zone()
+    if not tz or not isinstance(text, str):
+        return text
+
+    def convert(m):
+        t = datetime.datetime.now().replace(hour=int(m.group(1)), minute=int(m.group(2))).astimezone(tz)
+        return t.strftime("%H:%M")
+    return re.sub(r"\b([01]\d|2[0-3]):([0-5]\d)\b", convert, text)
+
+
 def egpu_etat():
     """What the arbiter does (egpu status --json), or None."""
     rc, out = run([sys.executable, EGPU, "status", "--json"], 15)
@@ -81,7 +107,12 @@ def egpu_etat():
         d = json.loads(out) if rc == 0 else None
     except ValueError:
         return None
-    return d if isinstance(d, dict) else None
+    if not isinstance(d, dict):
+        return None
+    d["reason"] = shown_times(d.get("reason"))
+    for rest in (d.get("rest") or {}).values():
+        rest["why"] = shown_times(rest.get("why"))
+    return d
 
 
 def gpu_busy_non_llm(d):
@@ -318,6 +349,7 @@ def status():
             s = dict(it)
             s.update(units.unit_state(it["scope"], it["unit"]))
             s["job_failed"] = units.job_failed(it["scope"], it["unit"])
+            s["next"] = shown_timer(s.get("next"))
             if it.get("llama"):
                 if s["active"] == "active":
                     s["llama_info"] = llama_info(it["llama"])

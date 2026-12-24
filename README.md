@@ -14,6 +14,7 @@ else that wants the card (image and video generation, a game, a benchmark, a bac
 - Unloads a model when host RAM runs short, then keeps that slot off for a while (doubling each time). Under a hard
   floor it kills the model process without waiting for the request.
 - Tells apart a crash from a clean unload by reading llama-swap's journal.
+- pi and opencode plugins read the context window the loaded model really serves.
 - A web page shows what runs on the card, the iGPU and the processor and who started it (a reservation, a service,
   a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
   hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
@@ -53,7 +54,7 @@ Every setting is described in [docs/instance.md](docs/instance.md).
 
 `python3 -m unittest discover -s tests`: the arbiter runs against a fake llama-swap, a fake `/proc/meminfo`, fake
 `nvidia-smi` and `systemctl`, and a simulated clock; the page server and the diagram logic are tested the same way.
-No GPU or systemd needed; CI runs the same command.
+No GPU or systemd needed; CI runs the same command, and `node --test plugins/context-window/context.test.mjs`.
 
 ## Design choices
 

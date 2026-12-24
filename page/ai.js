@@ -322,7 +322,8 @@ function showHardware(kind){
 }
 
 const TABS = [["rank","rank","Ranking"],["speed","bolt","Speed"],["quality","check","Quality"],["gen","image","Images & video"],["log","up","Upgrades"],["all","list","All numbers"]];
-const SERIES = CFG.series || [];
+// chart order and colours: [[model id, "s1"]], by default every measured model
+const series = M => CFG.series || Object.keys(M).map((k, i) => [k, "s" + (i % 3 + 1)]);
 const fmtN = n => n == null ? "–" : Number(n).toLocaleString("en-GB", {maximumFractionDigits:1});
 const rngN = v => { if(!v || !v.length) return "–"; const a = Math.min(...v), b = Math.max(...v); return a === b ? fmtN(a) : `${fmtN(a)}-${fmtN(b)}`; };
 let benchTab = "rank";
@@ -349,16 +350,15 @@ document.addEventListener("keydown", e => {
 function rankTab(){
   const V = data.live || {}, L = V.levels || {}, lib = V.library || [];
   const groups = lib.map(g => ({g, ms:g.models.filter(m => L[m.key]).sort((a, b) => (L[b.key].level || 0) - (L[a.key].level || 0))})).filter(x => x.ms.some(m => L[m.key].level));
-  if(!groups.length) return `<p class="free">${svg(I.moon)}No levels: benchmarks/niveaux.json unreadable</p>`;
+  if(!groups.length) return `<p class="free">${svg(I.moon)}No levels: none configured, or the file is unreadable</p>`;
   return `<p class="sub">Levels compare the models of one use, measured on this machine: quality first, then speed (a fast wrong answer earns little). The best of each use gets 5.</p>` + groups.map(({g, ms}) => {
     const twin = m => g.models.some(x => x !== m && x.name === m.name) ? m.igpu ? " iGPU" : " GPU" : "";
     return h3(g.kind, g.title) + `<ol class="rank">${ms.map(m => { const l = L[m.key];
-      return `<li class="${l.level ? "" : "off"}">${tile(m.name, g.kind, m.on ? "on" : "")}<div class="rk-n"><b>${esc(m.name + twin(m))}</b>${l.level ? `<span class="rk-l">${gauge(l, "big")}${l.level}</span>` : `<span class="gr">${esc(l.unrated)}</span>`}${l.why ? `<span class="gr">${esc(l.why)}</span>` : ""}</div>${l.level ? levelBars(l) : ""}</li>`; }).join("")}</ol>` + (ms.find(m => L[m.key].source) ? `<p class="sub">Source: ${esc(L[ms.find(m => L[m.key].source).key].source)}</p>` : ""); }).join("")
-    + `<p class="sub">No level for Small tasks, Embeddings and Face swap: one model each, nothing to compare.</p>`;
+      return `<li class="${l.level ? "" : "off"}">${tile(m.name, g.kind, m.on ? "on" : "")}<div class="rk-n"><b>${esc(m.name + twin(m))}</b>${l.level ? `<span class="rk-l">${gauge(l, "big")}${l.level}</span>` : `<span class="gr">${esc(l.unrated)}</span>`}${l.why ? `<span class="gr">${esc(l.why)}</span>` : ""}</div>${l.level ? levelBars(l) : ""}</li>`; }).join("")}</ol>` + (ms.find(m => L[m.key].source) ? `<p class="sub">Source: ${esc(L[ms.find(m => L[m.key].source).key].source)}</p>` : ""); }).join("");
 }
 const shortName = n => (n || "").replace(/ \(.*\)$/, "").replace(/ uncensored$/i, "").replace(/^Qwen(\d+(?:\.\d+)?)-(\d+B)(?:-A\d+B)?/i, "Qwen$1 $2").replace(/ 180B$| 95B$| 2 Mini$/, "");
 function speedTab(P){
-  const M = P.models || {}, ids = SERIES.filter(([k]) => M[k]);
+  const M = P.models || {}, ids = series(M).filter(([k]) => M[k]);
   if(!ids.length) return `<p class="free">${svg(I.moon)}No measurement yet</p>`;
   const mean = v => v && v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
   const CH = [["pen","Prose","tok/s",0,m=>mean(m.writing.prose),m=>rngN(m.writing.prose)],["hand","Code","tok/s",0,m=>mean(m.writing.code),m=>rngN(m.writing.code)],
@@ -372,7 +372,7 @@ function speedTab(P){
     return `<figure class="bar-c"><figcaption>${svg(I[ic])}<b>${esc(t)}</b><span>${esc(u)}${low ? ", lower is better" : ""}</span></figcaption>` + ids.map(([k, c], i) => {
       const v = vs[i], label = v == null ? "–" : txt ? get(txt, M[k]) : fmtN(v);
       return `<div class="bar ${c} ${v != null && v === best ? "best" : ""}" title="${esc(M[k].name)}: ${esc(label)} ${esc(u)}"><span class="bn">${esc(shortName(M[k].name).replace(/ \(.*\)$/, "").replace(/ uncensored$/, ""))}</span><span class="bt"><i style="width:${v == null || !max ? 0 : Math.max(1.5, 100 * v / max)}%"></i></span><span class="bv">${esc(label)}</span></div>`; }).join("") + `</figure>`; };
-  return legend + `<div class="bars">${CH.map(chart).join("")}</div><details class="sub bench-note"><summary>${svg(I.clock)}Measured ${ids.map(([k]) => `${esc(shortName(M[k].name))} ${esc((M[k].measured || "").slice(0, 10))}`).join(" · ")}</summary>Same benchmark, production setup, redone at night when a setup changes (perf_prod.py). An upgrade ships only if it beats these numbers.</details>`;
+  return legend + `<div class="bars">${CH.map(chart).join("")}</div><details class="sub bench-note"><summary>${svg(I.clock)}Measured ${ids.map(([k]) => `${esc(shortName(M[k].name))} ${esc((M[k].measured || "").slice(0, 10))}`).join(" · ")}</summary>Same benchmark for every model, through llama-swap.</details>`;
 }
 const tbl = (head, rows) => `<div class="perf-scroll"><table class="perf-t">${head ? `<thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` : ""}<tbody>${rows}</tbody></table></div>`;
 const h3 = (ic, t, s) => `<h3>${svg(I[ic])}${esc(t)}${s ? `<span>${esc(s)}</span>` : ""}</h3>`;
@@ -396,7 +396,7 @@ function logTab(P){
     + (G ? h3("lock", "Upgrade gate") + tbl(null, G.rows.map(r => `<tr><th scope="row">${esc(r[0])}</th><td>${esc(r[1])}</td></tr>`).join("")) + `<p class="sub">${esc(G._note || "")}</p>` : "");
 }
 function allTab(P){
-  const M = P.models || {}, ids = SERIES.map(([k]) => k).filter(k => M[k]), fmt = fmtN, rng = rngN;
+  const M = P.models || {}, ids = series(M).map(([k]) => k).filter(k => M[k]), fmt = fmtN, rng = rngN;
   const cell = (m, f) => { try{ const v = f(m); return v == null || v === "" ? "–" : v; }catch(e){ return "–"; } };
   const ROWS = [
     ["Writing: prose (tok/s)", m=>rng(m.writing.prose)], ["Writing: code (tok/s)", m=>rng(m.writing.code)],

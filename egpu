@@ -490,16 +490,19 @@ FILES = {"state": "state.json", "pin": "pin.json", "leases": "leases", "busy": "
 
 
 def renamed(value, keys, values, keep=False):
-    """Rename dict keys (keep=True: add the new names) and the values of "slot"/"wanted"."""
+    """Rename dict keys and the values of "slot"/"wanted". keep=True: add the new names and translate only under them,
+    so the engine's own keys keep the engine's values."""
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            v = renamed(v, keys, values, keep)
-            if {k, keys.get(k, k)} & {"slot", "wanted"} and isinstance(v, str):
-                v = values.get(v, v)
-            if keep:
-                out[k] = v
-            out[keys.get(k, k)] = v
+            new = keys.get(k, k)
+            inner = renamed(v, keys, values, keep)
+            translate = {k, new} & {"slot", "wanted"} and isinstance(inner, str)
+            if keep and new != k:
+                out[k] = inner
+            elif keep:
+                translate = False
+            out[new] = values.get(inner, inner) if translate else inner
         return out
     return [renamed(x, keys, values, keep) for x in value] if isinstance(value, list) else value
 
