@@ -3,13 +3,13 @@
 models:
   main-model:
     cmd: >-
-      /home/USER/local-inference/egpu launch main --
+      /path/to/local-inference/egpu launch main --
       llama-server --model /models/main.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
   fast-model:
     cmd: >-
-      /home/USER/local-inference/egpu launch fast --
+      /path/to/local-inference/egpu launch fast --
       llama-server --model /models/fast.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
   long-context-model:
     cmd: >-
-      /home/USER/local-inference/egpu launch long --
+      /path/to/local-inference/egpu launch long --
       llama-server --model /models/long.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
