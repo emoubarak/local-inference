@@ -1,0 +1,1525 @@
+#!/usr/bin/env python3
+"""egpu: arbiter for one GPU (and the host RAM) shared by local LLMs served by llama-swap and by everything else.
+
+Models are declared as "slots" in a config file. The default slot is loaded whenever the GPU is free; the other slots are
+loaded on demand (by a client through llama-swap, or by a pin). What the daemon (`egpu daemon`) does on its own:
+  - load the default slot when the GPU is empty and enough RAM is free;
+  - keep a model loaded until something else is asked for;
+  - unload it when RAM runs short (and rest that slot for a while, doubling each time), kill it outright at the floor;
+  - refuse, from inside llama-swap (`egpu launch`), to load a model while the GPU is reserved or used by another program;
+  - stop the programs of a reservation whose owner is gone.
+
+Commands:
+  egpu run gpu|ram [--reason TXT] -- command ...   the GPU (or RAM) for that command: waits for requests in flight,
+                                                   empties the GPU, runs it, then the model comes back
+  egpu take gpu|ram [--reason] [--duration 2h]     same across several commands: prints an id
+  egpu release [ID]                                end a reservation (no ID: those of this session)
+  egpu pin SLOT|none [--duration 3h]               manual choice; `egpu auto` returns to the default
+  egpu status [--json]                             who holds the GPU, what is wanted, RAM
+  egpu launch SLOT|other -- command ...            in llama-swap's config: exit 1 fast if the load is not allowed
+  egpu usage [--wait 6h] -- command ...            a background job that uses the local model: waits while the GPU is
+                                                   taken; a reservation or another program goes first after a delay
+  egpu wait SLOT|none [--max 5m]                   wait until the GPU holds that slot
+  egpu step | egpu daemon
+Exit codes: 75 = GPU taken or waited too long, 2 = usage error. No request content is ever read: only the "is processing"
+flag of llama-server's /slots.
+"""
+import argparse, contextlib, fcntl, glob, json, os, re, secrets, signal, subprocess, sys, time, urllib.parse
+import urllib.error, urllib.request
+
+E = os.environ.get
+CODE_TAKEN = 75
+
+# ---- configuration -----------------------------------------------------------------------------------------------
+
+CONFIG_PATH = E("EGPU_CONFIG") or os.path.join(E("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                                               "egpu", "config.toml")
+
+SLOT_DEFAULTS = {
+    "model": "",              # llama-swap model id
+    "label": "",
+    "min_ram_gb": 10.0,       # MemAvailable needed for llama-swap to load it
+    "resume_ram_gb": None,    # MemAvailable needed for the daemon to load it on its own (default: min_ram_gb)
+    "pressure_gb": 3.0,       # below this much free RAM it gives up its place when idle
+    "psi_grace_s": 0.0,       # after a load, ignore the pressure-stall criterion for this long
+    "heavy": False,           # refused while RAM is reserved; a RAM reservation waits until it is gone
+    "keep_free_gb": 0.0,      # while loaded, swap out idle services when free RAM drops under this
+    "reclaim_on_demand": False,  # swap out idle services before refusing a client that asks for it
+    "count_gpu_active": False,   # its VRAM is accounted in /proc/meminfo GPUActive (dmem): count it as freed on unload
+}
+
+
+def load_config(path=None):
+    path = path or CONFIG_PATH
+    try:
+        import tomllib
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        sys.exit(f"egpu: unreadable config {path}: {e}")
+
+
+CONF = load_config()
+
+
+def section(name):
+    return CONF.get(name, {})
+
+
+def setting(env, sect, key, default):
+    """Environment variable first, then the config file, then the default."""
+    v = E(env)
+    if v is None:
+        v = section(sect).get(key, default)
+    return type(default)(v) if isinstance(default, (int, float)) and not isinstance(default, bool) else v
+
+
+def build_slots():
+    raw = CONF.get("slots") or {"main": {"model": "main", "label": "main model"}}
+    out = {}
+    for name, values in raw.items():
+        unknown = set(values) - set(SLOT_DEFAULTS)
+        if unknown or name in ("none", "other"):
+            sys.exit(f"egpu: bad slot [{name}] in {CONFIG_PATH}: {', '.join(sorted(unknown)) or 'reserved name'}")
+        s = {**SLOT_DEFAULTS, **values}
+        s["model"] = s["model"] or name
+        s["label"] = s["label"] or s["model"]
+        if s["resume_ram_gb"] is None:
+            s["resume_ram_gb"] = s["min_ram_gb"]
+        out[name] = s
+    return out
+
+
+SLOTS = build_slots()
+DEFAULT = CONF.get("default") or next(iter(SLOTS))
+if DEFAULT not in SLOTS:
+    sys.exit(f"egpu: default slot {DEFAULT!r} is not declared in {CONFIG_PATH}")
+NAMES = {s["model"]: n for n, s in SLOTS.items()}     # llama-swap id -> slot name
+ALIASES = CONF.get("aliases", {})                     # old or short slot name -> slot name
+
+
+def model_of(slot):
+    return SLOTS[slot]["model"]
+
+
+def label_of(slot):
+    return SLOTS[slot]["label"] if slot in SLOTS else slot
+
+
+SWAP = setting("EGPU_SWAP", "llama_swap", "url", "http://127.0.0.1:8080")
+SWAP_UNIT = setting("EGPU_SWAP_UNIT", "llama_swap", "unit", "llama-swap")
+DAEMON_UNIT = setting("EGPU_UNIT", "paths", "unit", "egpu.service")
+RUN = setting("EGPU_RUN", "paths", "run", "") or os.path.join(E("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "egpu")
+STATE = setting("EGPU_STATE", "paths", "state", "") or os.path.join(RUN, "state.json")   # tmpfs: gone at reboot
+PIN = setting("EGPU_PIN", "paths", "pin", "") or os.path.join(RUN, "pin.json")
+MEMINFO = setting("EGPU_MEMINFO", "paths", "meminfo", "/proc/meminfo")
+PSI = setting("EGPU_PSI", "paths", "psi", "/proc/pressure/memory")
+NVSMI = setting("EGPU_NVSMI", "gpu", "nvidia_smi", "nvidia-smi")
+SYSTEMCTL = setting("EGPU_SYSTEMCTL", "paths", "systemctl", "systemctl")
+SYSTEMD_RUN = setting("EGPU_SYSTEMD_RUN", "paths", "systemd_run", "systemd-run")
+JOURNALCTL = setting("EGPU_JOURNALCTL", "paths", "journalctl", "journalctl")
+GPU_NAME = setting("EGPU_GPU_NAME", "gpu", "name_match", "")            # substring of the card name, "" = any
+GPU_MARKER = section("gpu").get("cuda_marker", "CUDA0")                  # in a model's command: it uses the card
+OTHER_MARKER = section("gpu").get("other_device_marker", "Vulkan0")      # ... another device (iGPU): not arbitrated
+GPU_BOOT_WAIT = setting("EGPU_GPU_WAIT", "gpu", "boot_wait_s", 60.0)
+
+
+def num(env, key, default):
+    return setting(env, "thresholds", key, float(default))
+
+
+CRITICAL_GB = num("EGPU_CRITICAL_GB", "critical_gb", 0.7)      # free RAM: kill the model even mid-request
+PSI_PRESSURE = num("EGPU_PSI_PRESSURE", "psi_full_pct", 10)    # /proc/pressure/memory full avg10
+PSI_CEILING = num("EGPU_PSI_CEILING_GB", "psi_ceiling_gb", 24) # PSI only counts under this much free RAM
+PRESSURE_S = num("EGPU_PRESSURE_S", "pressure_s", 15)          # continuous pressure before unloading
+RECLAIM_MAX = num("EGPU_RECLAIM_MAX", "reclaim_max_gb", 8)     # swap out idle services if at most this much is missing
+RECLAIM_EVERY = num("EGPU_RECLAIM_EVERY", "reclaim_every_s", 600)
+LEASE_QUIET = num("EGPU_LEASE_QUIET", "lease_quiet_s", 60)     # idle time before emptying the GPU for a reservation
+PREEMPT_S = num("EGPU_PREEMPT_S", "preempt_s", 120)            # a reservation or foreign program goes before jobs after
+REST_S = num("EGPU_REST_S", "rest_s", 600)                     # slot not reloaded after pressure (doubles, 2 h max)
+GONE_GRACE = num("EGPU_GONE_GRACE", "gone_grace_s", 120)       # no reload right after a model vanished
+STEP_S = num("EGPU_STEP_S", "step_s", 5)
+CGROUP = setting("EGPU_CGROUP", "paths", "cgroup", "") or \
+    f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
+RECLAIM_EXCLUDE = re.compile(section("reclaim").get("exclude", r"llama-swap|egpu|llama-server"), re.I)
+KILL_PATTERNS = [re.compile(p) for p in section("kill").get("patterns", [])]
+SESSION_NAMES = tuple(section("sessions").get("process_names", ["claude"]))
+AGENTS = [(a["match"], a["name"]) for a in CONF.get("guarded_agents", [])]   # agents that may not switch models
+
+
+# ---- optional guard: an agent running on the local model cannot switch the local model ---------------------------
+
+def local_agent(pid=None):
+    """Name of the guarded agent this process descends from, or "". The first recognised ancestor decides."""
+    if not AGENTS:
+        return ""
+    cfg = section("agent_guard")
+    remote = re.compile(cfg["remote_model_regex"]) if cfg.get("remote_model_regex") else None
+    pid, found = pid or os.getpid(), ""
+    for _ in range(64):
+        try:
+            stat = open(f"/proc/{pid}/stat").read()
+            parent = int(stat[stat.rindex(")") + 2:].split()[1])
+            cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            comm = open(f"/proc/{pid}/comm").read().strip()
+        except (OSError, ValueError, IndexError):
+            return ""
+        if comm in SESSION_NAMES:
+            return found
+        if any(x in cmd for x in cfg.get("exempt", [])):
+            return found
+        for match, name in AGENTS:
+            if match in cmd or comm == match:
+                if name in cfg.get("may_use_remote_models", []):
+                    if remote and remote.search(cmd):
+                        return ""
+                    found = name          # its server does not say which model: look further up
+                    break
+                return name
+        if parent <= 1:
+            return found
+        pid = parent
+    return found
+
+
+def refuse_local_agent(what):
+    name = local_agent()
+    if name:
+        print(f"[egpu] refused: {what} run from {name}, an agent on the local model cannot change the local model",
+              file=sys.stderr)
+        sys.exit(4)
+
+
+def borrows_gpu(cmd, command):
+    """Exception to the guard: `egpu run` of a generation tool that loads its own model, listed in [[borrow]]."""
+    if cmd != "run" or not command:
+        return False
+    line = " ".join(command)
+    for rule in CONF.get("borrow", []):
+        if not re.search(rule["command_regex"], line):
+            continue
+        if not rule.get("script_contains"):
+            return True
+        try:
+            body = open(command[-1]).read()
+        except OSError:
+            continue
+        if re.search(rule["script_contains"], body) and not (
+                rule.get("script_excludes") and re.search(rule["script_excludes"], body)):
+            return True
+    return False
+
+
+def now():
+    return time.time()
+
+
+def log(msg, st=None):
+    print(f"[egpu] {msg}", file=sys.stderr, flush=True)     # stdout stays for what is returned (the id of `take`)
+    if st is not None:
+        st.setdefault("events", []).append([round(now()), msg])
+        st["events"] = st["events"][-30:]
+
+
+# ---- reading the machine -----------------------------------------------------------------------------------------
+
+def meminfo_gb(key):
+    try:
+        for line in open(MEMINFO):
+            if line.startswith(key + ":"):
+                return int(line.split()[1]) / 1048576
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0
+
+
+def mem_gb():
+    return meminfo_gb("MemAvailable")
+
+
+def reclaim_targets():
+    """The user's service cgroups, except models and the arbiter: [(path, anonymous bytes)]."""
+    out = []
+    for d in glob.glob(os.path.join(CGROUP, "app.slice", "*")) + glob.glob(os.path.join(CGROUP, "user.slice", "*")):
+        if RECLAIM_EXCLUDE.search(os.path.basename(d)) or not os.access(os.path.join(d, "memory.reclaim"), os.W_OK):
+            continue
+        try:
+            anon = next(int(x.split()[1]) for x in open(os.path.join(d, "memory.stat")) if x.startswith("anon "))
+        except (OSError, StopIteration, ValueError):
+            continue
+        if anon >= 64 << 20:
+            out.append((d, anon))
+    return out
+
+
+def free_ram(gb):
+    """Asks the kernel to swap out `gb` GB of idle services (memory.reclaim), in proportion to their anonymous memory,
+    never more than free swap minus 2 GB. Returns the measured gain in MemAvailable (GB)."""
+    gb = min(gb, meminfo_gb("SwapFree") - 2)
+    targets = reclaim_targets()
+    total = sum(a for _, a in targets)
+    if gb <= 0 or not total:
+        return 0.0
+    before = mem_gb()
+    for d, anon in targets:
+        part = int(gb * (1 << 30) * anon / total)
+        if part >= 16 << 20:
+            try:
+                with open(os.path.join(d, "memory.reclaim"), "w") as f:
+                    f.write(str(part))
+            except OSError:              # EAGAIN: the kernel reclaimed what it could
+                pass
+    return max(0.0, mem_gb() - before)
+
+
+def tree_anon_kb(pid):
+    """RssAnon + RssShmem (KB) of a process and its descendants (engines run as children; pinned CUDA memory shows
+    up in RssShmem)."""
+    total = 0
+    try:
+        for line in open(f"/proc/{pid}/status"):
+            if line.startswith(("RssAnon:", "RssShmem:")):
+                total += int(line.split()[1])
+        for t in os.listdir(f"/proc/{pid}/task"):
+            for child in open(f"/proc/{pid}/task/{t}/children").read().split():
+                total += tree_anon_kb(int(child))
+    except OSError:
+        pass
+    return total
+
+
+def gpu_model_ram_gb(o):
+    """RAM the GPU model gives back when unloaded, which MemAvailable does not count yet."""
+    m = re.search(r":(\d+)/?$", (o or {}).get("proxy", ""))
+    if not m:
+        return 0.0
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(f"{d}/cmdline", "rb") as fh:
+                if f"--port\0{m.group(1)}\0".encode() not in fh.read():
+                    continue
+            total = tree_anon_kb(int(d[6:])) / 1048576
+            slot = NAMES.get((o or {}).get("model"))
+            if slot and SLOTS[slot]["count_gpu_active"]:
+                total += meminfo_gb("GPUActive")
+            return total
+        except OSError:
+            continue
+    return 0.0
+
+
+def psi_full():
+    try:
+        for line in open(PSI):
+            if line.startswith("full"):
+                return float(re.search(r"avg10=([\d.]+)", line).group(1))
+    except (OSError, AttributeError, ValueError):
+        pass
+    return 0.0
+
+
+def http_json(url, timeout=3, method="GET"):
+    req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read()
+    return json.loads(body) if body.strip()[:1] in (b"{", b"[") else {}
+
+
+def uses_gpu(cmd):
+    """Does the model run on the arbitrated card? `-dev CUDA0,Vulkan0` still does."""
+    return GPU_MARKER in cmd or OTHER_MARKER not in cmd
+
+
+def observe():
+    """llama-swap: {model, state, proxy} of the GPU model, {model: None} if empty, None if llama-swap is silent."""
+    try:
+        r = http_json(f"{SWAP}/running", 3)
+    except (OSError, ValueError):
+        return None
+    on_gpu = [m for m in r.get("running", []) if uses_gpu(m.get("cmd", ""))]
+    if not on_gpu:
+        return {"model": None}
+    m = on_gpu[0]
+    return {"model": m.get("model"), "state": m.get("state", "ready"), "proxy": m.get("proxy", "")}
+
+
+def in_flight(o):
+    """A request in flight on the GPU model: the is_processing flag of /slots."""
+    if not o or not o.get("model"):
+        return False
+    if o.get("state") != "ready":
+        return True                      # loading or stopping: touch nothing
+    mark = os.path.join(rundir(), "slots-silent")
+    key = f"{o['model']} {o.get('proxy')}"
+    try:
+        slots = http_json(o["proxy"].rstrip("/") + "/slots", 5)
+    except (OSError, ValueError, KeyError):
+        # /slots silent (some engines while reading a long prompt): busy for at most 10 min, for this model only
+        try:
+            since, who = open(mark).read().split(" ", 1)
+            since = float(since) if who == key else None
+        except (OSError, ValueError):
+            since = None
+        if since is None:
+            with open(mark, "w") as fh:
+                fh.write(f"{now()} {key}")
+            return True
+        return now() - since < 600
+    with contextlib.suppress(OSError):
+        os.unlink(mark)
+    return any(bool(s.get("is_processing")) for s in slots) if isinstance(slots, list) else False
+
+
+def proc_table():
+    """{ppid: [pid]} for every process."""
+    children = {}
+    for d in glob.glob("/proc/[0-9]*/stat"):
+        try:
+            with open(d) as fh:
+                s = fh.read()
+            children.setdefault(int(s.rsplit(")", 1)[1].split()[1]), []).append(int(s.split()[0]))
+        except (OSError, ValueError, IndexError):
+            continue
+    return children
+
+
+def descendants(roots, children):
+    out, stack = [], list(roots)
+    while stack:
+        p = stack.pop()
+        out.append(p)
+        stack.extend(children.get(p, []))
+    return out
+
+
+def swap_main_pid():
+    try:
+        return int(subprocess.run([SYSTEMCTL, "--user", "show", "-p", "MainPID", "--value", SWAP_UNIT],
+                                  capture_output=True, text=True, timeout=5).stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def our_pids():
+    """llama-swap and everything it started."""
+    main = swap_main_pid()
+    if main is None:
+        return None
+    return set(descendants([main], proc_table())) if main else set()
+
+
+def gpu_present(wait=0):
+    """The card answers (eGPU plugged, driver loaded), so a model will not silently run on the CPU."""
+    end = time.time() + wait
+    while True:
+        try:
+            r = subprocess.run([NVSMI, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True,
+                               timeout=10)
+            if r.returncode == 0 and r.stdout.strip() and GPU_NAME in r.stdout:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if time.time() >= end:
+            return False
+        time.sleep(3)
+
+
+def argv_line(pid):
+    """"<basename of argv0> <other args>": patterns anchored with ^ never match a shell that only quotes a command."""
+    with open(f"/proc/{pid}/cmdline", "rb") as fh:
+        args = [x.decode("utf-8", "replace") for x in fh.read().split(b"\0") if x]
+    return " ".join([os.path.basename(args[0]), *args[1:]]) if args else ""
+
+
+def model_pids():
+    """Model server processes and their children: what the RAM watchdog kills without going through HTTP. With
+    [kill] patterns, every process matching one; otherwise everything llama-swap started that uses the card."""
+    children = proc_table()
+    if KILL_PATTERNS:
+        candidates = [int(d[6:]) for d in glob.glob("/proc/[0-9]*")]
+    else:
+        main = swap_main_pid()
+        candidates = descendants(children.get(main, []), children) if main else []
+    roots = []
+    for pid in candidates:
+        try:
+            line = argv_line(pid)
+        except OSError:
+            continue
+        if line and (any(p.search(line) for p in KILL_PATTERNS) if KILL_PATTERNS else uses_gpu(line)):
+            roots.append(pid)
+    return sorted(set(descendants(roots, children)))
+
+
+def foreign_programs():
+    """CUDA programs on the card that are not llama-swap's models: [(pid, name)]."""
+    try:
+        r = subprocess.run([NVSMI, "--query-compute-apps=pid,process_name", "--format=csv,noheader"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode:
+        return []
+    ours = our_pids()
+    if ours is None:
+        return []                        # unknown which are ours: nobody is declared foreign
+    out = []
+    for line in r.stdout.splitlines():
+        p = [x.strip() for x in line.split(",", 1)]
+        if p and p[0].isdigit() and int(p[0]) not in ours:
+            out.append((int(p[0]), os.path.basename(p[1]) if len(p) > 1 else "?"))
+    return out
+
+
+# ---- locks: reservations (leases) and usages ---------------------------------------------------------------------
+
+def rundir(*p):
+    d = os.path.join(RUN, *p)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def lock_holders(path):
+    """flock locks on a file, read from /proc/locks: [("READ"|"WRITE", pid)]."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return []
+    key = f"{os.major(s.st_dev):02x}:{os.minor(s.st_dev):02x}:{s.st_ino}"
+    out = []
+    try:
+        for line in open("/proc/locks"):
+            c = line.split()
+            if "->" not in c and len(c) >= 6 and c[1] == "FLOCK" and c[5] == key:
+                out.append((c[3], int(c[4])))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def usages():
+    path = os.path.join(rundir(), "usage.lock")
+    open(path, "a").close()
+    return [pid for t, pid in lock_holders(path) if t == "READ"]
+
+
+def lease_alive(id_):
+    try:
+        fd = os.open(os.path.join(rundir("leases"), f"{id_}.lock"), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False                     # nobody holds it: its owner is dead
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def remove_lease(id_):
+    for ext in ("json", "lock"):
+        with contextlib.suppress(OSError):
+            os.unlink(os.path.join(rundir("leases"), f"{id_}.{ext}"))
+
+
+def leases():
+    """Live reservations (waiting or granted); those whose holder died or expired are removed."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(rundir("leases"), "*.json"))):
+        id_ = os.path.basename(f)[:-5]
+        try:
+            b = json.load(open(f))
+        except (OSError, ValueError):
+            b = None
+        expired = bool(b and b.get("end") and now() > b["end"] and not b.get("with_command"))
+        if b is None or not lease_alive(id_) or expired:
+            if expired and b.get("holder"):
+                with contextlib.suppress(OSError):
+                    os.kill(b["holder"], signal.SIGTERM)
+            remove_lease(id_)
+            continue
+        out.append(b)
+    return out
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def read_state():
+    st = read_json(STATE, {})
+    if st.get("expected") in ALIASES:
+        st["expected"] = ALIASES[st["expected"]]
+    return st
+
+
+def save_state(st):
+    write_json(STATE, st)
+
+
+def valid_pin():
+    """The manual choice (its own file, written without waiting for a load in progress), or None."""
+    p = read_json(PIN, None)
+    if p and (not p.get("until") or now() < p["until"]):
+        p["slot"] = ALIASES.get(p.get("slot"), p.get("slot"))
+        return p
+    return None
+
+
+@contextlib.contextmanager
+def pin_lock():
+    """Read then write the pin without overwriting one just set (held for an instant only)."""
+    with open(os.path.join(rundir(), "pin.lock"), "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        yield
+
+
+def write_pin(p):
+    if p is None:
+        with contextlib.suppress(OSError):
+            os.unlink(PIN)
+    else:
+        write_json(PIN, p)
+
+
+def refusal(slot, st, bx, mem=None, o=None, threshold=None):
+    """Why this slot cannot be loaded now ("" if it can). One rule for llama-swap's guard, the wanted state and the
+    pinned path, so that one never loads what another refuses. threshold: defaults to resume_ram_gb."""
+    s = SLOTS[slot]
+    if o is not None and NAMES.get(o.get("model")) == slot:
+        return ""
+    if any(b["type"] == "gpu" for b in bx):
+        return "GPU reserved (egpu status)"
+    if s["heavy"] and any(b["type"] == "ram" for b in bx):
+        return "RAM reserved (egpu status)"
+    rest = st.get("rest", {}).get(slot, {})
+    if now() < rest.get("until", 0) and (valid_pin() or {}).get("slot") != slot:
+        return rest.get("why") or f"{s['label']} resting"
+    threshold = s["resume_ram_gb"] if threshold is None else threshold
+    if mem is not None and mem < threshold:
+        return f"{mem:.0f} GB of RAM available (< {threshold:g})"
+    return ""
+
+
+def recent(name, field, value, delay):
+    r = read_json(os.path.join(rundir(), name), {})
+    got = ALIASES.get(r.get(field), r.get(field))
+    return bool(r) and (value is None or got == value) and now() - r.get("t", 0) < delay
+
+
+def recently_requested(slot=None, delay=120):
+    """A client just asked for a model by name (llama-swap ran the guard although egpu had not planned the load)."""
+    return recent("request.json", "slot", slot, delay)
+
+
+def recently_refused(slot):
+    """The guard just refused this slot (llama-swap had already emptied the card for it)."""
+    return recent("refused.json", "slot", slot, 90)
+
+
+def recently_crashed(slot, delay=150):
+    """llama-swap saw the model die on its own ("upstream process exited unexpectedly" in its journal); a clean
+    unload writes nothing. Unreadable journal: counted as a crash."""
+    try:
+        out = subprocess.run([JOURNALCTL, "--user", "-u", SWAP_UNIT, "--since", f"-{delay}s", "-o", "cat",
+                              "--no-pager"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return out.returncode != 0 or f"<{model_of(slot)}> upstream process exited unexpectedly" in out.stdout
+
+
+def read_float(name):
+    try:
+        return float(open(os.path.join(rundir(), name)).read())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def stamp(name):
+    with open(os.path.join(rundir(), name), "w") as fh:
+        fh.write(str(now()))
+
+
+def mark_busy():
+    stamp("busy")
+
+
+# ---- wanted state and convergence --------------------------------------------------------------------------------
+
+def mem_after_unload(o, mem=None):
+    """Free RAM once the GPU model is gone (its replacement must not be blocked by what it holds)."""
+    mem = mem_gb() if mem is None else mem
+    return mem + (gpu_model_ram_gb(o) if NAMES.get((o or {}).get("model")) else 0.0)
+
+
+def wanted(st, bx, foreign, o, mem_empty=None):
+    """(what the card should hold: a slot name | "none" | None = leave it, reason). There is no automatic switch
+    between slots: a declared model that is loaded stays. Only an empty card, a pin and reservations change that."""
+    granted = [b for b in bx if b["type"] == "gpu" and b.get("granted")]
+    if granted:
+        return None, f"GPU lent to a reservation: {granted[0].get('reason') or granted[0]['id']}"
+    gpu = [b for b in bx if b["type"] == "gpu"]
+    if gpu:
+        return "none", f"GPU reserved: {gpu[0].get('reason') or gpu[0]['id']}"
+    if foreign:
+        return "none", "another program is using the GPU: " + ", ".join(f"{n} ({p})" for p, n in foreign)
+    if mem_empty is None:
+        mem_empty = mem_after_unload(o)
+    p = valid_pin()
+    if p and p["slot"] == "none":
+        return "none", f"pinned: {p.get('reason') or 'by hand'}"
+    ram = [b for b in bx if b["type"] == "ram"]
+    if ram:
+        why = f"RAM reserved: {ram[0].get('reason') or ram[0]['id']}"
+        if not refusal(DEFAULT, st, bx, mem_empty, o):
+            return DEFAULT, f"{why} ({label_of(DEFAULT)} stays)"
+        return "none", f"{why} ({label_of(DEFAULT)} unavailable too)"
+    if p and p["slot"] in SLOTS and not refusal(p["slot"], st, bx, mem_empty, o):
+        return p["slot"], f"pinned: {p.get('reason') or 'by hand'}"
+    if o and o.get("model"):
+        if o["model"] in NAMES:
+            return NAMES[o["model"]], "loaded (no automatic switch)"
+        return None, f"{o['model']} loaded by hand: left alone"
+    why = refusal(DEFAULT, st, bx, mem_empty, o)
+    return (DEFAULT, "default") if not why else ("none", why)
+
+
+def rest_slot(st, reason, base, slot):
+    """Forbid a slot for a while, doubled for each rest within 6 h (2 h at most)."""
+    t = now()
+    r = st.setdefault("rest", {}).setdefault(slot, {})
+    history = [x for x in r.get("history", []) if t - x < 6 * 3600] + [t]
+    duration = min(base * 2 ** (len(history) - 1), 7200)
+    r.update(history=history, until=t + duration,
+             why=f"{reason} (no {label_of(slot)} before {time.strftime('%H:%M', time.localtime(t + duration))})")
+
+
+def expect(st, name):
+    """Written to disk before acting, so that a command killed mid-transition does not leave a state that looks like
+    an outside change."""
+    st["expected"] = name
+    save_state(st)
+
+
+def settle(st):
+    """After an action, successful or not: what is really loaded becomes the expectation."""
+    o = observe()
+    if o is not None:
+        st["expected"] = NAMES.get(o.get("model"), o.get("model"))
+
+
+def kill_model(st=None):
+    """RAM floor: kill the model process directly (llama-swap may be too slow under pressure)."""
+    pids = model_pids()
+    if not pids:
+        return False
+    stamp("floor")
+    for p in pids:
+        with contextlib.suppress(OSError):
+            os.kill(p, signal.SIGKILL)
+    return True
+
+
+def unload(model, st):
+    expect(st, None)
+    log(f"unloading {NAMES.get(model, model)}", st)
+    try:
+        http_json(f"{SWAP}/api/models/unload/{urllib.parse.quote(model)}", 60, "POST")
+    except (OSError, ValueError) as e:
+        log(f"unload refused: {e}", st)
+        return False
+    for _ in range(60):
+        o = observe()
+        if not o or o.get("model") != model:
+            return True
+        time.sleep(1)
+    return False
+
+
+def load(slot, st):
+    model = model_of(slot)
+    expect(st, slot)
+    log(f"loading {slot} ({round(mem_gb())} GB available)", st)
+    try:
+        urllib.request.urlopen(f"{SWAP}/upstream/{urllib.parse.quote(model)}/health", timeout=600).read()
+    except (OSError, ValueError) as e:
+        log(f"{slot} not loaded: {str(e)[:160]}", st)
+        return False
+    o = observe()
+    ok = bool(o and o.get("model") == model)
+    if ok:
+        st["loaded_at"] = now()
+    return ok
+
+
+def reconcile(blocking=True):
+    """One step: read the machine, decide, do at most one action, under the transition lock (daemon and commands share
+    one state). None if the lock is taken."""
+    with open(os.path.join(rundir(), "transition.lock"), "a") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError:
+            return None
+        st = read_state()
+        try:
+            return _step(st)
+        finally:
+            save_state(st)
+
+
+def drop_pin_after_shortage(st):
+    with pin_lock():
+        p = valid_pin()
+        if p and p["slot"] in SLOTS:
+            log(f"pin {p['slot']} removed (RAM ran out)", st)
+            write_pin(None)
+
+
+def reclaim(st, gb, why):
+    st["reclaimed_at"] = now()
+    gain = free_ram(gb)
+    if gain:
+        log(f"idle services swapped out{why}: +{gain:.1f} GB", st)
+    return gain
+
+
+def _step(st):
+    t = now()
+    lift = os.path.join(rundir(), "lift-rest")
+    if os.path.exists(lift):                 # `auto --lift` or a pin: asked by hand
+        for k in ("rest", "failed_at"):
+            st.pop(k, None)
+        os.unlink(lift)
+    o = observe()
+    bx = leases()
+    clean_scopes(bx, st)
+    if o is None:
+        return {"swap": False, "wanted": None, "reason": "llama-swap is not responding (egpu never restarts it)",
+                "leases": bx}
+    foreign = foreign_programs()
+    busy = in_flight(o) or bool(usages())
+    if busy:
+        mark_busy()
+    quiet = t - read_float("busy")
+    # Background jobs (`usage`) do not hold the card more than PREEMPT_S against a gpu reservation or a foreign
+    # program: only the request in flight is waited for. A "pin none" applies as soon as the current request ends.
+    st["foreign_since"] = (st.get("foreign_since") or t) if foreign else None
+    pin = valid_pin()
+    urgent = any(b["type"] == "gpu" and not b.get("granted") and t - b["start"] >= PREEMPT_S for b in bx) or \
+        bool(foreign and t - st["foreign_since"] >= PREEMPT_S) or bool(pin and pin["slot"] == "none")
+    st["urgent_since"] = (st.get("urgent_since") or t) if urgent else None
+    force = bool(urgent and t - st["urgent_since"] >= PREEMPT_S)   # back-to-back requests: cut after PREEMPT_S
+    busy_for_unload = False if force else (in_flight(o) if urgent else busy)
+    mem, psi = mem_gb(), psi_full()
+    model = o.get("model")
+    name = NAMES.get(model, model)
+    mem_empty = mem_after_unload(o, mem)
+
+    # RAM low with room in swap: ask the kernel to swap out idle services to reach the threshold of the wanted slot
+    if t - st.get("reclaimed_at", 0) >= RECLAIM_EVERY and not any(b["type"] == "ram" for b in bx):
+        p = valid_pin()
+        target = p["slot"] if p and p["slot"] in SLOTS else (DEFAULT if name is None else None)
+        if target:
+            need = SLOTS[target]["resume_ram_gb"]
+            if need - RECLAIM_MAX <= mem_empty < need and reclaim(st, need - mem_empty + 1, f" ({need:g} GB needed)"):
+                mem = mem_gb()
+                mem_empty = mem_after_unload(o, mem)
+    keep = SLOTS[name]["keep_free_gb"] if name in SLOTS else 0
+    if mem < keep and t - st.get("reclaimed_at", 0) >= RECLAIM_EVERY:
+        if reclaim(st, min(RECLAIM_MAX, keep + 1 - mem), f" (margin for {name})"):
+            mem = mem_gb()
+            mem_empty = mem_after_unload(o, mem)
+
+    # A model killed at the floor (watchdog or below) is handled once: rest it, drop the pin, leave the card empty;
+    # whatever a client reloaded meanwhile is not an "outside change".
+    floor = read_float("floor")
+    if floor and t - floor < 300 and st.get("floor_handled") != floor:
+        st["floor_handled"] = floor
+        killed = st.get("expected") if st.get("expected") in SLOTS else DEFAULT
+        log(f"{label_of(killed)} killed at the RAM floor: rest, card empty until RAM is back", st)
+        rest_slot(st, f"RAM at the floor at {time.strftime('%H:%M', time.localtime(floor))}", REST_S, killed)
+        drop_pin_after_shortage(st)
+        st["gone_at"] = 0
+        st["expected"] = name
+
+    # the GPU model changed without us
+    expected = st.get("expected", "?")
+    if name != expected and expected != "?":
+        if name is None and expected in SLOTS:
+            if any(recently_refused(s) for s in SLOTS):
+                log(f"a request was refused by the guard: {label_of(expected)} is restored right away", st)
+                st["restore"] = expected
+                st.pop("gone_at", None)
+            elif recently_requested():
+                st.pop("gone_at", None)       # llama-swap is switching models for a client: not a failure
+            elif not recently_crashed(expected):
+                log(f"{expected} was unloaded cleanly outside egpu ({round(mem)} GB available): no rest", st)
+                st.pop("gone_at", None)
+            else:
+                log(f"{expected} vanished without egpu ({round(mem)} GB available)", st)
+                st["gone_at"] = t
+                if expected != DEFAULT:       # on-demand slots must not loop; the default returns after the grace
+                    rest_slot(st, f"{label_of(expected)} stopped without egpu", 1800, expected)
+        st["expected"] = name
+
+    # memory pressure with a declared model loaded
+    if name in SLOTS:
+        s = SLOTS[name]
+        # Loading a model raises PSI on its own, so PSI only counts under PSI_CEILING and after the slot's grace
+        grace = s["psi_grace_s"] and st.get("loaded_at") and t - st["loaded_at"] < s["psi_grace_s"]
+        if mem < s["pressure_gb"] or (not grace and psi >= PSI_PRESSURE and mem < PSI_CEILING):
+            st["low_since"] = st.get("low_since") or t
+        else:
+            st.pop("low_since", None)
+        if mem < CRITICAL_GB:                 # now, without waiting for the request or llama-swap
+            log(f"RAM at the floor ({mem:.1f} GB): {name} process killed", st)
+            kill_model(st)
+            st.pop("low_since", None)
+            return summary(st, o, bx, foreign, mem, "floor", "none", "RAM at the floor")
+        if st.get("low_since") and t - st["low_since"] >= PRESSURE_S and not busy:
+            log(f"RAM low ({mem:.1f} GB, pressure {psi:.0f} %): {name} makes room, the card stays empty", st)
+            rest_slot(st, f"RAM low at {time.strftime('%H:%M')}", REST_S, name)
+            st.pop("low_since", None)
+            drop_pin_after_shortage(st)
+            unload(model, st)
+            settle(st)
+            return summary(st, observe() or o, bx, foreign, mem, "pressure", "none", st["rest"][name]["why"])
+
+    # "load another model, try it, restore the previous one": what appears during a granted gpu reservation is noted
+    # and unloaded when it ends
+    if any(b["type"] == "gpu" and b.get("granted") for b in bx):
+        if model and foreign and o.get("state") == "ready" and not busy:
+            log(f"{model} loaded on the reserved card, under {', '.join(n for _p, n in foreign)}: unloaded", st)
+            unload(model, st)
+            settle(st)
+            return summary(st, observe() or o, bx, foreign, mem, "unload", None, "GPU reserved")
+        if model and not foreign and model not in st.setdefault("during_lease", []):
+            st["during_lease"].append(model)
+        st["expected"] = name
+        return summary(st, o, bx, foreign, mem, None, *wanted(st, bx, foreign, o), busy, quiet)
+    if st.get("during_lease") and not any(b["type"] == "gpu" for b in bx):
+        if model in st["during_lease"] and not busy and o.get("state") == "ready":
+            log(f"reservation over: {model}, loaded during it, is unloaded", st)
+            unload(model, st)
+            settle(st)
+            return summary(st, observe() or o, bx, foreign, mem, "unload", "none", "end of reservation")
+        if model not in st["during_lease"]:
+            st.pop("during_lease", None)
+
+    target, reason = wanted(st, bx, foreign, o, mem_empty)
+    restoring = False
+    if st.get("restore") and model is None and target in SLOTS:
+        target = st.pop("restore")
+        restoring = True
+        reason = f"{label_of(target)} restored after a refusal of the guard"
+    action = None
+    if target is None or (target == name and (o.get("state") == "ready" or name is None)):
+        pass
+    elif target == "none":
+        if model and o.get("state") == "ready":
+            # urgent: only the request in flight counts (a background job marks "busy" at every step)
+            need = 0 if urgent else required_quiet(bx, "gpu" if any(b["type"] == "gpu" for b in bx) else "ram")
+            if not busy_for_unload and (urgent or quiet >= need):
+                action = "unload"
+                unload(model, st)
+                settle(st)
+    elif target in SLOTS and model is None:
+        held_back = not restoring and (t - st.get("gone_at", 0) < GONE_GRACE or t < st.get("failed_at", 0) + 120
+                                       or recently_requested(delay=60))
+        if not held_back and not refusal(target, st, bx, mem_empty):
+            action = target
+            if not load(target, st):
+                st["failed_at"] = t
+            settle(st)
+    elif target in SLOTS and name in SLOTS and target != name:
+        # only an explicit pin or a RAM reservation switches between declared models
+        p = valid_pin()
+        ram = any(b["type"] == "ram" for b in bx)
+        ready = quiet >= (required_quiet(bx, "ram", 0) if ram else 10)
+        if (ram or (p and p["slot"] == target)) and not busy and ready and o.get("state") == "ready" \
+                and t >= st.get("failed_at", 0) + 120 and not refusal(target, st, bx, mem_empty):
+            action = target
+            if not load(target, st):
+                st["failed_at"] = t
+            settle(st)
+    if st.get("expected", "?") == "?":
+        st["expected"] = name
+    return summary(st, observe() or o, bx, foreign, mem, action, target, reason, busy, quiet)
+
+
+def required_quiet(bx, type_, default=None):
+    """Idle time asked by the reservations of a type; one that has waited over 10 min takes the first idle moment."""
+    mine = [b for b in bx if b["type"] == type_]
+    if not mine:
+        return LEASE_QUIET if default is None else default
+    if any(now() - b["start"] > 600 for b in mine):
+        return 0
+    return min(b.get("quiet", LEASE_QUIET) for b in mine)
+
+
+def resting(st):
+    return {s: {"until": r["until"], "why": r.get("why")} for s, r in st.get("rest", {}).items()
+            if r.get("until", 0) > now()}
+
+
+def summary(st, o, bx, foreign, mem, action=None, target=None, reason="", busy=None, quiet=None):
+    return {"swap": True, "gpu": NAMES.get(o.get("model"), o.get("model")), "gpu_state": o.get("state"),
+            "wanted": target, "reason": reason, "action": action, "busy": busy,
+            "quiet_s": round(quiet) if quiet is not None else None, "ram_gb": round(mem, 1), "leases": bx,
+            "foreign": foreign, "pin": valid_pin(), "rest": resting(st)}
+
+
+def clean_scopes(bx, st):
+    """Programs started by `egpu run` whose reservation is over (its holder was killed) are stopped."""
+    alive = {b["id"] for b in bx}
+    try:
+        r = subprocess.run([SYSTEMCTL, "--user", "list-units", "--plain", "--no-legend", "egpu-*.scope"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return
+    for line in r.stdout.splitlines():
+        unit = line.split()[0] if line.split() else ""
+        m = re.match(r"egpu-([0-9a-f]+)\.scope$", unit)
+        if m and m.group(1) not in alive:
+            log(f"reservation {m.group(1)} over: stopping its remaining programs ({unit})", st)
+            subprocess.run([SYSTEMCTL, "--user", "stop", unit], capture_output=True, timeout=30)
+
+
+# ---- reservations ------------------------------------------------------------------------------------------------
+
+def session_pid():
+    """The parent "session" process (an agent session by default) that holds the reservation, or 0."""
+    p = os.getppid()
+    for _ in range(40):
+        if p <= 1:
+            return 0
+        try:
+            if open(f"/proc/{p}/comm").read().strip() in SESSION_NAMES:
+                return p
+            p = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return 0
+    return 0
+
+
+def seconds(text):
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", str(text).strip())
+    if not m:
+        raise argparse.ArgumentTypeError(f"unreadable duration: {text} (e.g. 90s, 20m, 2h)")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def can_grant(b, o, foreign, bx):
+    """gpu: card empty, no foreign program, one reservation at a time in order. ram: no heavy slot loaded."""
+    if b["type"] == "gpu":
+        gpu = [x for x in bx if x["type"] == "gpu" and x["id"] != b["id"]]
+        if any(x.get("granted") for x in gpu) or any(x["start"] < b["start"] for x in gpu):
+            return False
+        return o is not None and o.get("model") is None and not foreign
+    slot = NAMES.get((o or {}).get("model"))
+    return o is not None and not (slot and SLOTS[slot]["heavy"])   # llama-swap silent: unknown, not granted
+
+
+def open_lease(type_, reason, quiet, end, with_command):
+    id_ = secrets.token_hex(4)
+    fd = os.open(os.path.join(rundir("leases"), f"{id_}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    b = {"id": id_, "type": type_, "reason": reason, "quiet": quiet, "start": now(), "end": end,
+         "holder": os.getpid(), "session": session_pid(), "with_command": with_command, "granted": False}
+    write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+    return id_, fd, b
+
+
+def wake_daemon():
+    # --kill-whom=main: otherwise the signal reaches the whole service, including an nvidia-smi run by the daemon
+    subprocess.run([SYSTEMCTL, "--user", "kill", "--kill-whom=main", "-s", "USR1", DAEMON_UNIT],
+                   capture_output=True, timeout=5)
+
+
+def daemon_active():
+    try:
+        return subprocess.run([SYSTEMCTL, "--user", "is-active", DAEMON_UNIT], capture_output=True, text=True,
+                              timeout=5).stdout.strip() == "active"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def advance():
+    """A waiting command: the daemon makes the transitions if it runs, else the command does them itself."""
+    if daemon_active():
+        wake_daemon()
+    else:
+        reconcile(blocking=False)
+
+
+def wait_grant(id_, b, wait):
+    t0, said = now(), 0
+    wake_daemon()
+    while True:
+        advance()
+        o = observe()
+        if can_grant(b, o, foreign_programs(), leases()):
+            b["granted"] = True
+            write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+            log(f"{b['type']} reservation {id_} granted ({b.get('reason') or 'no reason'}), "
+                f"{round(mem_gb())} GB available")
+            return True
+        if now() - t0 > wait:
+            log(f"reservation {id_}: waited more than {round(wait / 60)} min, giving up")
+            return False
+        if now() - said > 60:
+            said = now()
+            busy = in_flight(o) or usages()
+            current = NAMES.get((o or {}).get("model"), (o or {}).get("model")) or "GPU"
+            log(f"waiting: {current} {'busy (request or job in progress)' if busy else 'being freed'}")
+        time.sleep(2)
+
+
+def cmd_run(a):
+    if not a.command:
+        sys.exit("egpu run gpu|ram -- command ...")
+    id_, fd, b = open_lease(a.type, a.reason, a.quiet, None, True)
+    if not wait_grant(id_, b, a.wait):
+        os.close(fd)
+        remove_lease(id_)
+        return CODE_TAKEN
+    unit = f"egpu-{id_}.scope"
+    cmd = a.command
+    with contextlib.suppress(OSError):
+        if subprocess.run([SYSTEMCTL, "--user", "--version"], capture_output=True).returncode == 0:
+            cmd = [SYSTEMD_RUN, "--user", "--scope", "--quiet", f"--unit={unit}", "--collect", *a.command]
+    p = subprocess.Popen(cmd)
+
+    def forward(sig, _frame):
+        with contextlib.suppress(OSError):
+            p.send_signal(sig)
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, forward)
+    code = p.wait()
+    with contextlib.suppress(OSError):
+        subprocess.run([SYSTEMCTL, "--user", "stop", unit], capture_output=True, timeout=30)
+    os.close(fd)
+    remove_lease(id_)
+    log(f"reservation {id_} released (exit {code}): the daemon brings the model back")
+    wake_daemon()
+    return code
+
+
+def cmd_take(a):
+    end = now() + a.duration
+    id_, fd, b = open_lease(a.type, a.reason, a.quiet, end, False)
+    if not wait_grant(id_, b, a.wait):
+        os.close(fd)
+        remove_lease(id_)
+        return CODE_TAKEN
+    sys.stdout.flush()
+    r, w = os.pipe()
+    if os.fork():
+        os.close(w)
+        os.read(r, 1)                    # the holder has written its pid: `release` will find it
+        print(id_)
+        return 0
+    os.close(r)
+    os.setsid()                          # the holder keeps the lock until release, expiry or the end of the session
+    null = os.open(os.devnull, os.O_RDWR)
+    for s in (0, 1, 2):
+        os.dup2(null, s)
+    b["holder"] = os.getpid()
+    write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+    os.write(w, b"1")
+    os.close(w)
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    while now() < end:
+        if b["session"] and not os.path.exists(f"/proc/{b['session']}"):
+            break
+        time.sleep(5)
+    os._exit(0)
+
+
+def cmd_release(a):
+    session = session_pid()
+    mine = [b for b in leases()
+            if (b["id"] == a.id if a.id else b.get("session") and b["session"] == session)]
+    if not mine:
+        print("no reservation to release" + (f" ({a.id})" if a.id else " for this session"))
+        return 1 if a.id else 0
+    for b in mine:
+        with contextlib.suppress(OSError):
+            os.kill(b["holder"], signal.SIGTERM)
+        print(f"reservation {b['id']} ({b['type']}, {b.get('reason') or 'no reason'}) released")
+    wake_daemon()
+    return 0
+
+
+def cmd_usage(a):
+    if not a.command:
+        sys.exit("egpu usage -- command ...")
+    ok, why = wait_available(a.wait, lambda m: print(f"[egpu] {m}", file=sys.stderr, flush=True))
+    if not ok:
+        print(f"[egpu] local model unavailable after {round(a.wait / 60)} min: {why}", file=sys.stderr)
+        return CODE_TAKEN
+    fd = os.open(os.path.join(rundir(), "usage.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    mark_busy()
+    try:
+        return subprocess.run(a.command).returncode
+    finally:
+        mark_busy()
+        os.close(fd)
+
+
+def available():
+    """For Python clients: (bool, reason). False during a gpu reservation, while a reservation waits its turn, when
+    another program uses the card or when it is pinned empty."""
+    for b in leases():
+        if b["type"] == "gpu" or not b.get("granted"):
+            return False, f"{b['type']} reservation ({b.get('reason') or b['id']})"
+    foreign = foreign_programs()
+    if foreign:
+        return False, "another program is using the GPU: " + ", ".join(f"{n} ({p})" for p, n in foreign)
+    p = valid_pin()
+    if p and p["slot"] == "none":
+        return False, "GPU pinned empty (egpu auto to end it)"
+    return True, ""
+
+
+def wait_available(wait, say=None):
+    """Waits until the local model is allowed again, at most `wait` seconds."""
+    t0, said = now(), None
+    while True:
+        ok, why = available()
+        if ok:
+            if said is not None and say:
+                say(f"GPU available again after {round((now() - t0) / 60)} min")
+            return True, ""
+        if now() - t0 >= wait:
+            return False, why
+        if say and (said is None or now() - said >= 600):
+            say(f"waiting for the GPU: {why}")
+            said = now()
+        time.sleep(30)
+
+
+def cmd_guard(a):
+    """Run by llama-swap before starting a model on the card: 1 = refused (reason on stderr)."""
+    st = read_state()
+    bx = leases()
+    foreign = foreign_programs()
+    p = valid_pin()
+    slot = a.slot
+    foreign_why = "another program is using the GPU: " + ", ".join(f"{n} ({x})" for x, n in foreign)
+    pinned_empty = "GPU pinned empty (egpu auto to end it)"
+    why = ""
+    if slot == "other":
+        # an undeclared model: allowed under a gpu reservation (its holder's test), never under a foreign program
+        why = foreign_why if foreign else pinned_empty if p and p["slot"] == "none" else ""
+    elif any(b["type"] == "gpu" for b in bx):
+        why = "GPU reserved (egpu status)"
+    elif foreign:
+        why = foreign_why
+    elif p and p["slot"] == "none":
+        why = pinned_empty
+    if not why and not gpu_present(wait=GPU_BOOT_WAIT):
+        why = "the GPU is not responding (unplugged or driver missing)"
+    if not why and slot in SLOTS:
+        s, mem = SLOTS[slot], mem_gb()
+        need = s["min_ram_gb"]
+        if s["reclaim_on_demand"] and need - RECLAIM_MAX <= mem < need:
+            free_ram(need - mem + 1)
+            mem = mem_gb()
+        other = p["slot"] if p else None
+        if other in SLOTS and other != slot and not refusal(other, st, bx, mem, threshold=SLOTS[other]["min_ram_gb"]):
+            why = f"pinned on {other} ({p.get('reason') or 'by hand'})"
+        if not why:
+            why = refusal(slot, st, bx, mem, threshold=need)
+    if not why and slot in SLOTS and st.get("expected") != slot:
+        with contextlib.suppress(OSError):     # asked by a client, not loaded by egpu (load() writes expected first)
+            write_json(os.path.join(rundir(), "request.json"), {"slot": slot, "t": now()})
+    if why:
+        print(f"[egpu] {slot} refused: {why}", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            write_json(os.path.join(rundir(), "refused.json"), {"slot": slot, "t": now(), "reason": why})
+        return 1
+    return 0
+
+
+def cmd_launch(a):
+    """A model's command in llama-swap: the guard, then the real command replaces this process."""
+    if not a.command:
+        sys.exit("egpu launch SLOT|other -- command ...")
+    if cmd_guard(a):
+        return 1
+    os.execvp(a.command[0], a.command)
+
+
+def lift_rest():
+    open(os.path.join(rundir(), "lift-rest"), "w").close()
+
+
+def cmd_pin(a):
+    p = {"slot": a.slot, "until": now() + a.duration if a.duration else None, "reason": a.reason,
+         "session": session_pid()}        # 0 = by hand or from the page
+    with pin_lock():
+        write_pin(p)
+    if a.slot in SLOTS:
+        lift_rest()
+    print(f"pinned: {a.slot}" + (f" until {time.strftime('%H:%M', time.localtime(p['until']))}" if a.duration
+                                 else " (egpu auto to return to the default)"))
+    wake_daemon()
+    return wait_slot(a.slot, a.wait) if a.wait else 0
+
+
+def cmd_auto(a):
+    with pin_lock():
+        write_pin(None)
+    if a.lift:
+        lift_rest()
+    print(f"back to default: {label_of(DEFAULT)} ({DEFAULT}); other slots on demand")
+    wake_daemon()
+    return 0
+
+
+def wait_slot(slot, wait):
+    t0 = now()
+    while now() - t0 < wait:
+        o = observe()
+        name = NAMES.get((o or {}).get("model"), (o or {}).get("model"))
+        if (name or "none") == slot and (o or {}).get("state", "ready") == "ready":
+            return 0
+        advance()
+        time.sleep(3)
+    print(f"[egpu] {slot} not reached in {round(wait)} s (egpu status)", file=sys.stderr)
+    return CODE_TAKEN
+
+
+def rename_keys(value, names):
+    """[compat.json_keys]: extra names for JSON keys, for scripts written against another vocabulary."""
+    if isinstance(value, dict):
+        out = {k: rename_keys(v, names) for k, v in value.items()}
+        out.update({names[k]: v for k, v in out.items() if k in names})
+        return out
+    return [rename_keys(x, names) for x in value] if isinstance(value, list) else value
+
+
+def status():
+    st = read_state()
+    o = observe()
+    bx = leases()
+    foreign = foreign_programs()
+    target, why = wanted(st, bx, foreign, o) if o is not None else (None, "llama-swap is not responding")
+    busy_at = read_float("busy")
+    return {"gpu": NAMES.get((o or {}).get("model"), (o or {}).get("model")), "gpu_state": (o or {}).get("state"),
+            "wanted": target, "reason": why, "busy": in_flight(o) or bool(usages()), "usages": usages(),
+            "quiet_s": round(now() - busy_at) if busy_at else None, "ram_gb": round(mem_gb(), 1),
+            "psi_full": psi_full(), "leases": bx, "foreign": foreign, "pin": valid_pin(), "rest": resting(st),
+            "daemon": daemon_active(), "slots": {n: s["label"] for n, s in SLOTS.items()}, "default": DEFAULT,
+            "events": [[time.strftime("%d/%m %H:%M", time.localtime(t)), m] for t, m in st.get("events", [])[-8:]]}
+
+
+def cmd_status(a):
+    d = status()
+    if a.json:
+        print(json.dumps(rename_keys(d, section("compat").get("json_keys", {})), ensure_ascii=False))
+        return 0
+    hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+    state = "" if d["gpu_state"] in (None, "ready") else f" ({d['gpu_state']})"
+    print(f"GPU: {d['gpu'] or 'empty'}{state}{', request or job in progress' if d['busy'] else ''}"
+          f" · wanted: {d['wanted'] or '(left alone)'} ({d['reason']})")
+    print(f"RAM: {d['ram_gb']} GB available · daemon: {'active' if d['daemon'] else 'STOPPED'}")
+    for b in d["leases"]:
+        print(f"reservation {b['id']}: {b['type']}, {b.get('reason') or 'no reason'}, "
+              f"{'granted' if b.get('granted') else 'waiting'} since {hm(b['start'])}"
+              + (f", until {hm(b['end'])}" if b.get("end") else ""))
+    if d["pin"]:
+        print(f"pin: {d['pin']['slot']}" + (f" until {hm(d['pin']['until'])}" if d["pin"].get("until") else ""))
+    for r in d["rest"].values():
+        print(f"resting: {r['why']}")
+    for pid, name in d["foreign"]:
+        print(f"other program on the GPU: {name} (pid {pid})")
+    for t, m in d["events"]:
+        print(f"  {t} {m}")
+    return 0
+
+
+def watchdog():
+    """Daemon thread, outside the lock (a step can last as long as a model load): RAM at the floor with a model loaded
+    or loading, kill it at once. Reads only /proc/meminfo while RAM is fine."""
+    while True:
+        time.sleep(0.5)
+        m = mem_gb()
+        if m < CRITICAL_GB and kill_model():
+            log(f"RAM at the floor ({m:.1f} GB): model process killed")
+            time.sleep(10)
+
+
+def uptime_s():
+    try:
+        return float(open(E("EGPU_UPTIME_FILE", "/proc/uptime")).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 1e9
+
+
+def notify(title, text):
+    """Optional push notification ([notify] url, ntfy-style POST). ${VAR} comes from [notify] env_file."""
+    cfg = section("notify")
+    url = E("EGPU_NOTIFY_URL", cfg.get("url", ""))
+    if not url:
+        return False
+    try:
+        if cfg.get("env_file"):
+            for line in open(os.path.expanduser(cfg["env_file"])):
+                k, sep, v = line.strip().partition("=")
+                if sep:
+                    url = url.replace("${" + k + "}", v.strip('"'))
+        if "${" in url:
+            return False
+        sep = "&" if "?" in url else "?"
+        req = urllib.request.Request(f"{url}{sep}title={urllib.parse.quote(title)}&tags=computer",
+                                     data=text.encode(), method="POST")
+        urllib.request.urlopen(req, timeout=15).read()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def boot_report():
+    """After a reboot: 20 minutes in, notify whether the card got its model back. Once per boot."""
+    after = float(section("notify").get("boot_report_after_s", 1200))
+    if not section("notify").get("url") or uptime_s() > after:
+        return
+    try:
+        boot = open("/proc/sys/kernel/random/boot_id").read().strip()
+    except OSError:
+        boot = "?"
+    mark = os.path.join(rundir(), "boot-report")
+    if os.path.exists(mark) and open(mark).read().strip() == boot:
+        return
+    while uptime_s() < after:
+        time.sleep(10)
+    o = observe()
+    name = NAMES.get((o or {}).get("model"), (o or {}).get("model"))
+    if o is None:
+        ok, text = False, "llama-swap is not responding"
+    elif not gpu_present():
+        ok, text = False, "The GPU is not responding (unplugged or driver missing)"
+    elif name is None:
+        ok, text = False, "GPU still empty (egpu status)"
+    else:
+        ok, text = True, f"{label_of(name)} loaded, {round(mem_gb())} GB of RAM available"
+    log(f"boot report: {text}")
+    host = section("notify").get("host_name") or os.uname().nodename
+    notify(f"{host}: GPU {'ready' if ok else 'not ready'} after reboot", text)
+    with open(mark, "w") as fh:
+        fh.write(boot)
+
+
+def cmd_daemon(a):
+    import threading
+    threading.Thread(target=watchdog, daemon=True).start()
+    threading.Thread(target=boot_report, daemon=True).start()
+    wake = {"v": False}
+    signal.signal(signal.SIGUSR1, lambda *_: wake.update(v=True))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    log("daemon started (" + ", ".join(f"{n}: needs {s['min_ram_gb']:g} GB" for n, s in SLOTS.items())
+        + f"; default {DEFAULT}; config {CONFIG_PATH})")
+    last = None
+    while True:
+        r = reconcile()
+        key = (r or {}).get("gpu"), (r or {}).get("wanted"), (r or {}).get("reason")
+        if r and key != last:
+            log(f"GPU: {r.get('gpu') or 'empty'} · wanted: {r.get('wanted')} ({r.get('reason')})")
+            last = key
+        for _ in range(int(STEP_S * 5)):
+            if wake["v"]:
+                break
+            time.sleep(0.2)
+        wake["v"] = False
+
+
+COMMANDS = {"run": cmd_run, "take": cmd_take, "release": cmd_release, "usage": cmd_usage, "guard": cmd_guard,
+            "launch": cmd_launch, "pin": cmd_pin, "auto": cmd_auto, "status": cmd_status, "daemon": cmd_daemon}
+
+
+def translate_argv(argv):
+    """[compat.commands] / [compat.options] and slot [aliases], applied before the command ("--" and after untouched)."""
+    cut = argv.index("--") if "--" in argv else len(argv)
+    head, tail = list(argv[:cut]), argv[cut:]
+    compat = section("compat")
+    if head:
+        head[0] = compat.get("commands", {}).get(head[0], head[0])
+    head[1:] = [compat.get("options", {}).get(x, x) for x in head[1:]]
+    if len(head) > 1 and head[0] in ("pin", "wait", "launch", "guard"):
+        head[1] = ALIASES.get(head[1], head[1])
+    return head + tail
+
+
+def parser():
+    ap = argparse.ArgumentParser(prog="egpu", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("run", "take"):
+        p = sp.add_parser(name)
+        p.add_argument("type", choices=["gpu", "ram"])
+        p.add_argument("--reason", default="")
+        p.add_argument("--wait", type=seconds, default=seconds("2h"), help="longest wait (2h)")
+        p.add_argument("--quiet", type=seconds, default=LEASE_QUIET, help="idle time before emptying the GPU")
+        if name == "take":
+            p.add_argument("--duration", type=seconds, default=seconds("2h"))
+        else:
+            p.add_argument("command", nargs="*")
+    p = sp.add_parser("release"); p.add_argument("id", nargs="?")
+    p = sp.add_parser("usage"); p.add_argument("command", nargs="*")
+    p.add_argument("--wait", type=seconds, default=seconds("6h"), help="longest wait for the GPU (6h)")
+    p = sp.add_parser("guard"); p.add_argument("slot", choices=[*SLOTS, "other"])
+    p = sp.add_parser("launch"); p.add_argument("slot", choices=[*SLOTS, "other"]); p.add_argument("command", nargs="*")
+    p = sp.add_parser("pin"); p.add_argument("slot", choices=[*SLOTS, "none"])
+    p.add_argument("--duration", type=seconds, default=0); p.add_argument("--reason", default="by hand")
+    p.add_argument("--wait", type=seconds, default=0, help="wait until the GPU holds it")
+    p = sp.add_parser("auto"); p.add_argument("--lift", action="store_true", help="also end the rest periods")
+    p = sp.add_parser("wait"); p.add_argument("slot", choices=[*SLOTS, "none"])
+    p.add_argument("--max", type=seconds, default=seconds("5m"))
+    p = sp.add_parser("status"); p.add_argument("--json", action="store_true")
+    sp.add_parser("daemon")
+    sp.add_parser("step")
+    return ap
+
+
+def main(argv=None):
+    argv = translate_argv(sys.argv[1:] if argv is None else argv)
+    command = []
+    if argv[:1] and argv[0] in ("run", "usage", "launch") and "--" in argv:   # everything after "--" is the command
+        i = argv.index("--")
+        argv, command = argv[:i], argv[i + 1:]
+    a = parser().parse_args(argv)
+    if a.cmd in ("run", "take", "pin", "auto", "wait") and not borrows_gpu(a.cmd, command):
+        refuse_local_agent(f"egpu {a.cmd}")
+    if hasattr(a, "command"):
+        a.command = command or [x for x in (a.command or []) if x != "--"]
+    if a.cmd != "daemon":                  # SIGTERM / SIGHUP: clean exit (the finally blocks write the state)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda n, _f: sys.exit(128 + n))
+    if a.cmd == "step":
+        print(json.dumps(reconcile(), ensure_ascii=False, default=str))
+        return 0
+    if a.cmd == "wait":
+        return wait_slot(a.slot, a.max)
+    return COMMANDS[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

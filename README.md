@@ -1,0 +1,71 @@
+# local-inference
+
+`egpu` shares one GPU between local LLMs served by [llama-swap](https://github.com/mostlygeek/llama-swap) and everything
+else that wants the card (image and video generation, a game, a benchmark, a background job), on a single Linux machine.
+
+![The status page, rendered against the fake backend of the tests](docs/page.png)
+
+## What it does
+
+- Keeps a default model on the GPU; other declared models ("slots") load on demand or when pinned.
+- `egpu run gpu -- command`: waits for requests in flight, empties the card, runs the command, then the model comes back.
+  `egpu run ram -- command` does the same for host memory, evicting only the models marked as heavy.
+- Refuses, from inside llama-swap, to load a model while the card is reserved or used by another CUDA program.
+- Unloads a model when host RAM runs short, then keeps that slot off for a while (doubling each time). Under a hard
+  floor it kills the model process without waiting for the request.
+- Tells apart a crash from a clean unload by reading llama-swap's journal.
+- A small web page shows the card, the reservations and the last events, with load, empty and automatic buttons.
+
+## Requirements
+
+Linux with systemd user services, Python 3.11 or later (standard library only), an NVIDIA GPU with `nvidia-smi`,
+llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`).
+
+## Install and use
+
+```sh
+git clone https://github.com/emoubarak/local-inference ~/local-inference
+mkdir -p ~/.config/egpu
+cp ~/local-inference/config/egpu.example.toml ~/.config/egpu/config.toml   # set your llama-swap model ids
+cp ~/local-inference/systemd/egpu.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now egpu
+```
+
+Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples/llama-swap.yaml)). Then:
+
+```sh
+egpu status                                   # who holds the card, what is wanted, free RAM
+egpu run gpu --reason render -- ./render.sh   # the card for one command
+id=$(egpu take ram --duration 1h); egpu release "$id"
+egpu pin fast --duration 3h; egpu auto        # manual choice, then back to the default
+egpu usage -- ./nightly-job.sh                # a job using the local model; yields to reservations
+python3 page/server.py                        # status page on http://127.0.0.1:8435
+```
+
+Every setting is described in [docs/instance.md](docs/instance.md).
+
+## Tests
+
+`python3 -m unittest discover -s tests`: the arbiter runs against a fake llama-swap, a fake `/proc/meminfo`, fake
+`nvidia-smi` and `systemctl`, and a simulated clock. No GPU or systemd needed; CI runs the same command.
+
+## Design choices
+
+- One state file on tmpfs and one transition lock: the daemon and the commands share them, and each step does at most
+  one action. A command killed half way leaves nothing to repair.
+- A reservation is a `flock` held by a live process, so a crashed owner releases it. Programs started by `egpu run`
+  live in a systemd scope that is stopped with the reservation.
+- One refusal rule serves llama-swap's guard, the daemon and pins, so one never loads what another refuses.
+- No automatic switching between declared models: reloading a large model costs more than it saves.
+- The arbiter reads only the `is_processing` flag of `/slots`, never request contents.
+
+## Limits
+
+- One arbitrated GPU. A second device (an integrated GPU) is ignored, recognised by a marker in the model command.
+- The thresholds in the example come from one machine (20 GB card, 64 GB of RAM). Measure yours.
+- The status page has no authentication. It binds 127.0.0.1; publish it only behind a private network or proxy.
+- RAM reclaim needs cgroup v2 with `memory.reclaim` and swap.
+
+## License
+
+MIT

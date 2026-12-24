@@ -1,0 +1,15 @@
+# llama-swap: each GPU model goes through `egpu launch SLOT`, so it is refused while the card is taken.
+# "matrix"/group settings must allow only one of these models on the card at a time.
+models:
+  main-model:
+    cmd: >-
+      /home/USER/local-inference/egpu launch main --
+      llama-server --model /models/main.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
+  fast-model:
+    cmd: >-
+      /home/USER/local-inference/egpu launch fast --
+      llama-server --model /models/fast.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
+  long-context-model:
+    cmd: >-
+      /home/USER/local-inference/egpu launch long --
+      llama-server --model /models/long.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0

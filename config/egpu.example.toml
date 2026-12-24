@@ -1,0 +1,57 @@
+# ~/.config/egpu/config.toml (or $EGPU_CONFIG). Every key is optional; see docs/instance.md.
+default = "main"
+
+[llama_swap]
+url = "http://127.0.0.1:8080"
+unit = "llama-swap"              # systemd --user unit of llama-swap
+
+[gpu]
+name_match = ""                  # substring of `nvidia-smi --query-gpu=name`, "" = any card
+cuda_marker = "CUDA0"            # in a model command: it uses the arbitrated card
+other_device_marker = "Vulkan0"  # ... another device (iGPU): left alone
+
+# Slots: the models that compete for the card. "model" is the llama-swap id.
+[slots.main]
+model = "main-model"
+label = "Main model"
+min_ram_gb = 10                  # free RAM needed to load it
+
+[slots.fast]
+model = "fast-model"
+label = "Fast model"
+min_ram_gb = 22
+resume_ram_gb = 24               # margin required when the daemon loads it by itself
+
+[slots.long]
+model = "long-context-model"
+label = "Long context model"
+min_ram_gb = 48
+pressure_gb = 1.0
+psi_grace_s = 90
+heavy = true                     # refused while RAM is reserved
+keep_free_gb = 4.5
+reclaim_on_demand = true
+
+[thresholds]
+critical_gb = 0.7                # kill the model even mid-request
+pressure_s = 15
+lease_quiet_s = 60
+preempt_s = 120
+
+# [kill]
+# patterns = ["^llama-server .*main-model"]   # default: what llama-swap started on the card
+
+# [notify]
+# url = "https://ntfy.sh/${NTFY_TOPIC}"
+# env_file = "~/.config/egpu/secrets.env"
+
+# Optional guard: agents that run on the local model may not switch it.
+# [[guarded_agents]]
+# match = "/opencode"
+# name = "opencode"
+# [agent_guard]
+# exempt = []
+# may_use_remote_models = ["opencode"]
+# remote_model_regex = "(?:^|\\s)(?:-m|--model)[ =](?!local/)[\\w.-]+/"
+# [[borrow]]                      # exception: `egpu run` of a generator that loads its own model
+# command_regex = "comfy_gen\\.py .*--internal"
