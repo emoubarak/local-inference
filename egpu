@@ -112,8 +112,8 @@ SWAP = setting("EGPU_SWAP", "llama_swap", "url", "http://127.0.0.1:8080")
 SWAP_UNIT = setting("EGPU_SWAP_UNIT", "llama_swap", "unit", "llama-swap")
 DAEMON_UNIT = setting("EGPU_UNIT", "paths", "unit", "egpu.service")
 RUN = setting("EGPU_RUN", "paths", "run", "") or os.path.join(E("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "egpu")
-STATE = setting("EGPU_STATE", "paths", "state", "") or os.path.join(RUN, "state.json")   # tmpfs: gone at reboot
-PIN = setting("EGPU_PIN", "paths", "pin", "") or os.path.join(RUN, "pin.json")
+STATE = setting("EGPU_STATE", "paths", "state", "") or os.path.join(RUN, section("compat").get("files", {}).get("state", "state.json"))
+PIN = setting("EGPU_PIN", "paths", "pin", "") or os.path.join(RUN, section("compat").get("files", {}).get("pin", "pin.json"))
 MEMINFO = setting("EGPU_MEMINFO", "paths", "meminfo", "/proc/meminfo")
 PSI = setting("EGPU_PSI", "paths", "psi", "/proc/pressure/memory")
 NVSMI = setting("EGPU_NVSMI", "gpu", "nvidia_smi", "nvidia-smi")
@@ -333,6 +333,12 @@ def uses_gpu(cmd):
     return GPU_MARKER in cmd or OTHER_MARKER not in cmd
 
 
+def observed(o):
+    """[compat.observe]: extra key names on what observe() returns, for scripts that import this file."""
+    o.update({new: o[k] for k, new in section("compat").get("observe", {}).items() if k in o})
+    return o
+
+
 def observe():
     """llama-swap: {model, state, proxy} of the GPU model, {model: None} if empty, None if llama-swap is silent."""
     try:
@@ -341,9 +347,9 @@ def observe():
         return None
     on_gpu = [m for m in r.get("running", []) if uses_gpu(m.get("cmd", ""))]
     if not on_gpu:
-        return {"model": None}
+        return observed({"model": None})
     m = on_gpu[0]
-    return {"model": m.get("model"), "state": m.get("state", "ready"), "proxy": m.get("proxy", "")}
+    return observed({"model": m.get("model"), "state": m.get("state", "ready"), "proxy": m.get("proxy", "")})
 
 
 def in_flight(o):
@@ -476,6 +482,52 @@ def foreign_programs():
 
 # ---- locks: reservations (leases) and usages ---------------------------------------------------------------------
 
+# [compat]: the on-disk and JSON vocabulary of an earlier install can be kept, so that its running reservations, pin
+# and readers survive a switch to this file.
+COMPAT = section("compat")
+FILES = {"state": "state.json", "pin": "pin.json", "leases": "leases", "busy": "busy", "floor": "floor",
+         "refused": "refused.json", "request": "request.json", **COMPAT.get("files", {})}
+
+
+def renamed(value, keys, values, keep=False):
+    """Rename dict keys (keep=True: add the new names) and the values of "slot"/"wanted"."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            v = renamed(v, keys, values, keep)
+            if {k, keys.get(k, k)} & {"slot", "wanted"} and isinstance(v, str):
+                v = values.get(v, v)
+            if keep:
+                out[k] = v
+            out[keys.get(k, k)] = v
+        return out
+    return [renamed(x, keys, values, keep) for x in value] if isinstance(value, list) else value
+
+
+def to_disk(data):
+    if not COMPAT.get("disk_keys"):
+        return data
+    return renamed(data, COMPAT.get("json_keys", {}), COMPAT.get("json_values", {}))
+
+
+def from_disk(data):
+    if not COMPAT.get("disk_keys"):
+        return data
+    return renamed(data, {v: k for k, v in COMPAT.get("json_keys", {}).items()},
+                   {v: k for k, v in COMPAT.get("json_values", {}).items()})
+
+
+def public(data):
+    """What `status --json` and `step` print: the engine's keys, plus the [compat] ones."""
+    rest = COMPAT.get("rest_keys", {})
+    if isinstance(data, dict) and rest:
+        data = dict(data)
+        for slot in SLOTS:
+            for field, template in rest.items():
+                data[template.format(slot=slot)] = data.get("rest", {}).get(slot, {}).get(field)
+    return renamed(data, COMPAT.get("json_keys", {}), COMPAT.get("json_values", {}), keep=True)
+
+
 def rundir(*p):
     d = os.path.join(RUN, *p)
     os.makedirs(d, exist_ok=True)
@@ -508,7 +560,7 @@ def usages():
 
 def lease_alive(id_):
     try:
-        fd = os.open(os.path.join(rundir("leases"), f"{id_}.lock"), os.O_RDWR)
+        fd = os.open(os.path.join(rundir(FILES["leases"]), f"{id_}.lock"), os.O_RDWR)
     except OSError:
         return False
     try:
@@ -524,16 +576,16 @@ def lease_alive(id_):
 def remove_lease(id_):
     for ext in ("json", "lock"):
         with contextlib.suppress(OSError):
-            os.unlink(os.path.join(rundir("leases"), f"{id_}.{ext}"))
+            os.unlink(os.path.join(rundir(FILES["leases"]), f"{id_}.{ext}"))
 
 
 def leases():
     """Live reservations (waiting or granted); those whose holder died or expired are removed."""
     out = []
-    for f in sorted(glob.glob(os.path.join(rundir("leases"), "*.json"))):
+    for f in sorted(glob.glob(os.path.join(rundir(FILES["leases"]), "*.json"))):
         id_ = os.path.basename(f)[:-5]
         try:
-            b = json.load(open(f))
+            b = read_json(f, None)
         except (OSError, ValueError):
             b = None
         expired = bool(b and b.get("end") and now() > b["end"] and not b.get("with_command"))
@@ -551,14 +603,14 @@ def write_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1)
+        json.dump(to_disk(data), fh, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
 
 def read_json(path, default):
     try:
         with open(path) as fh:
-            return json.load(fh)
+            return from_disk(json.load(fh))
     except (OSError, ValueError):
         return default
 
@@ -626,12 +678,12 @@ def recent(name, field, value, delay):
 
 def recently_requested(slot=None, delay=120):
     """A client just asked for a model by name (llama-swap ran the guard although egpu had not planned the load)."""
-    return recent("request.json", "slot", slot, delay)
+    return recent(FILES["request"], "slot", slot, delay)
 
 
 def recently_refused(slot):
     """The guard just refused this slot (llama-swap had already emptied the card for it)."""
-    return recent("refused.json", "slot", slot, 90)
+    return recent(FILES["refused"], "slot", slot, 90)
 
 
 def recently_crashed(slot, delay=150):
@@ -658,7 +710,7 @@ def stamp(name):
 
 
 def mark_busy():
-    stamp("busy")
+    stamp(FILES["busy"])
 
 
 # ---- wanted state and convergence --------------------------------------------------------------------------------
@@ -730,7 +782,7 @@ def kill_model(st=None):
     pids = model_pids()
     if not pids:
         return False
-    stamp("floor")
+    stamp(FILES["floor"])
     for p in pids:
         with contextlib.suppress(OSError):
             os.kill(p, signal.SIGKILL)
@@ -817,7 +869,7 @@ def _step(st):
     busy = in_flight(o) or bool(usages())
     if busy:
         mark_busy()
-    quiet = t - read_float("busy")
+    quiet = t - read_float(FILES["busy"])
     # Background jobs (`usage`) do not hold the card more than PREEMPT_S against a gpu reservation or a foreign
     # program: only the request in flight is waited for. A "pin none" applies as soon as the current request ends.
     st["foreign_since"] = (st.get("foreign_since") or t) if foreign else None
@@ -849,7 +901,7 @@ def _step(st):
 
     # A model killed at the floor (watchdog or below) is handled once: rest it, drop the pin, leave the card empty;
     # whatever a client reloaded meanwhile is not an "outside change".
-    floor = read_float("floor")
+    floor = read_float(FILES["floor"])
     if floor and t - floor < 300 and st.get("floor_handled") != floor:
         st["floor_handled"] = floor
         killed = st.get("expected") if st.get("expected") in SLOTS else DEFAULT
@@ -1039,11 +1091,11 @@ def can_grant(b, o, foreign, bx):
 
 def open_lease(type_, reason, quiet, end, with_command):
     id_ = secrets.token_hex(4)
-    fd = os.open(os.path.join(rundir("leases"), f"{id_}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(os.path.join(rundir(FILES["leases"]), f"{id_}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     b = {"id": id_, "type": type_, "reason": reason, "quiet": quiet, "start": now(), "end": end,
          "holder": os.getpid(), "session": session_pid(), "with_command": with_command, "granted": False}
-    write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+    write_json(os.path.join(rundir(FILES["leases"]), f"{id_}.json"), b)
     return id_, fd, b
 
 
@@ -1077,7 +1129,7 @@ def wait_grant(id_, b, wait):
         o = observe()
         if can_grant(b, o, foreign_programs(), leases()):
             b["granted"] = True
-            write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+            write_json(os.path.join(rundir(FILES["leases"]), f"{id_}.json"), b)
             log(f"{b['type']} reservation {id_} granted ({b.get('reason') or 'no reason'}), "
                 f"{round(mem_gb())} GB available")
             return True
@@ -1142,7 +1194,7 @@ def cmd_take(a):
     for s in (0, 1, 2):
         os.dup2(null, s)
     b["holder"] = os.getpid()
-    write_json(os.path.join(rundir("leases"), f"{id_}.json"), b)
+    write_json(os.path.join(rundir(FILES["leases"]), f"{id_}.json"), b)
     os.write(w, b"1")
     os.close(w)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
@@ -1251,11 +1303,11 @@ def cmd_guard(a):
             why = refusal(slot, st, bx, mem, threshold=need)
     if not why and slot in SLOTS and st.get("expected") != slot:
         with contextlib.suppress(OSError):     # asked by a client, not loaded by egpu (load() writes expected first)
-            write_json(os.path.join(rundir(), "request.json"), {"slot": slot, "t": now()})
+            write_json(os.path.join(rundir(), FILES["request"]), {"slot": slot, "t": now()})
     if why:
         print(f"[egpu] {slot} refused: {why}", file=sys.stderr)
         with contextlib.suppress(OSError):
-            write_json(os.path.join(rundir(), "refused.json"), {"slot": slot, "t": now(), "reason": why})
+            write_json(os.path.join(rundir(), FILES["refused"]), {"slot": slot, "t": now(), "reason": why})
         return 1
     return 0
 
@@ -1309,34 +1361,26 @@ def wait_slot(slot, wait):
     return CODE_TAKEN
 
 
-def rename_keys(value, names):
-    """[compat.json_keys]: extra names for JSON keys, for scripts written against another vocabulary."""
-    if isinstance(value, dict):
-        out = {k: rename_keys(v, names) for k, v in value.items()}
-        out.update({names[k]: v for k, v in out.items() if k in names})
-        return out
-    return [rename_keys(x, names) for x in value] if isinstance(value, list) else value
-
-
 def status():
     st = read_state()
     o = observe()
     bx = leases()
     foreign = foreign_programs()
     target, why = wanted(st, bx, foreign, o) if o is not None else (None, "llama-swap is not responding")
-    busy_at = read_float("busy")
+    busy_at = read_float(FILES["busy"])
     return {"gpu": NAMES.get((o or {}).get("model"), (o or {}).get("model")), "gpu_state": (o or {}).get("state"),
             "wanted": target, "reason": why, "busy": in_flight(o) or bool(usages()), "usages": usages(),
             "quiet_s": round(now() - busy_at) if busy_at else None, "ram_gb": round(mem_gb(), 1),
             "psi_full": psi_full(), "leases": bx, "foreign": foreign, "pin": valid_pin(), "rest": resting(st),
             "daemon": daemon_active(), "slots": {n: s["label"] for n, s in SLOTS.items()}, "default": DEFAULT,
+            "models": {n: s["model"] for n, s in SLOTS.items()}, "log": st.get("events", []),
             "events": [[time.strftime("%d/%m %H:%M", time.localtime(t)), m] for t, m in st.get("events", [])[-8:]]}
 
 
 def cmd_status(a):
     d = status()
     if a.json:
-        print(json.dumps(rename_keys(d, section("compat").get("json_keys", {})), ensure_ascii=False))
+        print(json.dumps(public(d), ensure_ascii=False))
         return 0
     hm = lambda t: time.strftime("%H:%M", time.localtime(t))
     state = "" if d["gpu_state"] in (None, "ready") else f" ({d['gpu_state']})"
@@ -1517,7 +1561,7 @@ def main(argv=None):
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, lambda n, _f: sys.exit(128 + n))
     if a.cmd == "step":
-        print(json.dumps(reconcile(), ensure_ascii=False, default=str))
+        print(json.dumps(public(reconcile()), ensure_ascii=False, default=str))
         return 0
     if a.cmd == "wait":
         return wait_slot(a.slot, a.max)
@@ -1527,6 +1571,8 @@ def main(argv=None):
 # [compat.python]: extra names for functions, for scripts that import this file (old name = current name)
 for _old, _new in section("compat").get("python", {}).items():
     globals().setdefault(_old, globals()[_new])
+for _name, _value in section("compat").get("constants", {}).items():
+    globals().setdefault(_name, _value)
 
 
 if __name__ == "__main__":
