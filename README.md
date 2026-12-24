@@ -3,7 +3,7 @@
 `egpu` shares one GPU between local LLMs served by [llama-swap](https://github.com/mostlygeek/llama-swap) and everything
 else that wants the card (image and video generation, a game, a benchmark, a background job), on a single Linux machine.
 
-![The status page, rendered against the fake backend of the tests](docs/page.png)
+![The page, rendered against a fake llama-swap, GPU and models](docs/page.png)
 
 ## What it does
 
@@ -14,12 +14,16 @@ else that wants the card (image and video generation, a game, a benchmark, a bac
 - Unloads a model when host RAM runs short, then keeps that slot off for a while (doubling each time). Under a hard
   floor it kills the model process without waiting for the request.
 - Tells apart a crash from a clean unload by reading llama-swap's journal.
-- A small web page shows the card, the reservations and the last events, with load, empty and automatic buttons.
+- A web page shows what runs on the card, the iGPU and the processor and who started it (a reservation, a service,
+  a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
+  hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
+  image and video models.
 
 ## Requirements
 
 Linux with systemd user services, Python 3.11 or later (standard library only), an NVIDIA GPU with `nvidia-smi`,
-llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`).
+llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`). PyYAML is optional: the page
+uses it to read context sizes and image support from the llama-swap config, and `page/perf_bench.py` needs it.
 
 ## Install and use
 
@@ -40,7 +44,7 @@ egpu run gpu --reason render -- ./render.sh   # the card for one command
 id=$(egpu take ram --duration 1h); egpu release "$id"
 egpu pin fast --duration 3h; egpu auto        # manual choice, then back to the default
 egpu usage -- ./nightly-job.sh                # a job using the local model; yields to reservations
-python3 page/server.py                        # status page on http://127.0.0.1:8435
+python3 page/server.py                        # the page on http://127.0.0.1:8435
 ```
 
 Every setting is described in [docs/instance.md](docs/instance.md).
@@ -48,7 +52,8 @@ Every setting is described in [docs/instance.md](docs/instance.md).
 ## Tests
 
 `python3 -m unittest discover -s tests`: the arbiter runs against a fake llama-swap, a fake `/proc/meminfo`, fake
-`nvidia-smi` and `systemctl`, and a simulated clock. No GPU or systemd needed; CI runs the same command.
+`nvidia-smi` and `systemctl`, and a simulated clock; the page server and the diagram logic are tested the same way.
+No GPU or systemd needed; CI runs the same command.
 
 ## Design choices
 
@@ -64,7 +69,7 @@ Every setting is described in [docs/instance.md](docs/instance.md).
 
 - One arbitrated GPU. A second device (an integrated GPU) is ignored, recognised by a marker in the model command.
 - The thresholds in the example come from one machine (20 GB card, 64 GB of RAM). Measure yours.
-- The status page has no authentication. It binds 127.0.0.1; publish it only behind a private network or proxy.
+- The page has no authentication and can start and stop services. It binds 127.0.0.1; publish it only behind a private network or proxy.
 - RAM reclaim needs cgroup v2 with `memory.reclaim` and swap.
 
 ## License

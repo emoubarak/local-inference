@@ -1,21 +1,25 @@
-"""The status page against the fake llama-swap: status, pin, auto, and the two refusals."""
-import json, os, sys, threading, unittest, urllib.error, urllib.request
-import importlib.util
+"""The page server against the fake llama-swap: status JSON, load / unload / auto, /api/gpu-busy and the refusals."""
+import importlib.util, json, os, sys, threading, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_egpu as t
+import test_egpu as t  # noqa: E402
 
 
 class Page(t.Base):
     def setUp(self):
         super().setUp()
-        os.environ.update({k: getattr(self.e, v) for k, v in
-                           {"EGPU_SWAP": "SWAP", "EGPU_RUN": "RUN"}.items()})
-        keys = {"EGPU_CONFIG": self.e.CONFIG_PATH, "EGPU_MEMINFO": self.mem, "EGPU_PSI": self.psi,
-                "EGPU_NVSMI": self.e.NVSMI, "EGPU_SYSTEMCTL": self.e.SYSTEMCTL}
-        self.added = [*keys, "EGPU_SWAP", "EGPU_RUN"]
-        os.environ.update(keys)
+        config = os.path.join(self.d, "page.json")
+        with open(config, "w") as fh:
+            json.dump({"llama_url": self.e.SWAP, "llama_swap_config": os.path.join(self.d, "none.yaml"), "engines": []}, fh)
+        added = {"EGPU_PAGE_CONFIG": config, "EGPU_CONFIG": self.e.CONFIG_PATH, "EGPU_SWAP": self.e.SWAP,
+                 "EGPU_RUN": self.e.RUN, "EGPU_MEMINFO": self.mem, "EGPU_PSI": self.psi, "EGPU_NVSMI": self.e.NVSMI,
+                 "EGPU_SYSTEMCTL": self.e.SYSTEMCTL, "PATH": self.d + os.pathsep + os.environ["PATH"]}
+        saved = {k: os.environ.get(k) for k in added}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.update(added)
+        t.script_at(os.path.join(self.d, "journalctl"), "echo demo log line\n")
         spec = importlib.util.spec_from_file_location("page_server", os.path.join(t.ROOT, "page", "server.py"))
         self.page = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.page)
@@ -26,8 +30,6 @@ class Page(t.Base):
     def tearDown(self):
         self.srv.shutdown()
         self.srv.server_close()
-        for k in self.added:
-            os.environ.pop(k, None)
         super().tearDown()
 
     def call(self, path, method="GET", headers={}):
@@ -39,18 +41,31 @@ class Page(t.Base):
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
-    def test_page_and_actions(self):
-        self.assertIn(b"<title>egpu</title>", self.call("/")[1])
-        status = json.loads(self.call("/api/status")[1])["egpu"]
-        self.assertEqual(list(status["slots"]), ["main", "fast", "long"])
-        ok = {"X-Egpu": "1"}
-        self.assertEqual(self.call("/api/pin/fast", "POST", ok)[0], 200)
+    def test_page_status_and_actions(self):
+        self.swap.loaded = t.MAIN
+        html = self.call("/")[1]
+        self.assertIn(b"<title>Local inference</title>", html)
+        status = json.loads(self.call("/api/status")[1])
+        self.assertEqual(sorted(status), ["gpu", "groups", "hardware", "live"])
+        self.assertNotIn("error", status["live"])
+        self.assertEqual(status["hardware"]["llama"]["egpu"]["default"], "main")
+        ok = {"X-Services": "1"}
+        self.assertEqual(self.call(f"/api/llama/load/{t.FAST}", "POST", ok)[0], 200)
         self.assertEqual(self.e.valid_pin()["slot"], "fast")
-        self.assertEqual(self.call("/api/auto", "POST", ok)[0], 200)
+        self.assertEqual(self.call("/api/llama/auto", "POST", ok)[0], 200)
         self.assertIsNone(self.e.valid_pin())
-        self.assertEqual(self.call("/api/pin/unknown", "POST", ok)[0], 404)
-        self.assertEqual(self.call("/api/auto", "POST")[0], 403)
+        self.assertEqual(self.call("/api/llama/load/nope", "POST", ok)[0], 400)
+        self.assertEqual(self.call("/api/unknown/start", "POST", ok)[0], 404)
+        self.assertEqual(self.call("/api/llama/auto", "POST")[0], 403)
         self.assertEqual(self.call("/api/status", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(json.loads(self.call("/api/logs/llama")[1]), {"logs": "demo log line"})
+
+    def test_gpu_busy(self):
+        self.assertEqual(json.loads(self.call("/api/gpu-busy")[1]), {"busy": False, "why": []})
+        with open(self.gpu, "w") as fh:
+            fh.write("999999, /usr/bin/some-game\n")
+        d = json.loads(self.call("/api/gpu-busy")[1])
+        self.assertEqual((d["busy"], d["why"]), (True, ["program some-game"]))
 
 
 if __name__ == "__main__":

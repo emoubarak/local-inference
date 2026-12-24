@@ -52,6 +52,13 @@ def write_config(path, extra=""):
     return path
 
 
+def script_at(path, body):
+    with open(path, "w") as fh:
+        fh.write("#!/bin/sh\n" + body)
+    os.chmod(path, 0o755)
+    return path
+
+
 def load_egpu(name="egpu_under_test"):
     loader = importlib.machinery.SourceFileLoader(name, os.path.join(ROOT, "egpu"))
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
@@ -119,7 +126,7 @@ class Base(unittest.TestCase):
         self.gpu = os.path.join(self.d, "gpu.txt")
         open(self.gpu, "w").close()
         nv = os.path.join(self.d, "nvidia-smi")
-        open(nv, "w").write(f"#!/bin/sh\ncase \"$*\" in *query-gpu*) echo 'NVIDIA GeForce RTX 3080';; *) cat {self.gpu};; esac\n")
+        open(nv, "w").write(f"#!/bin/sh\ncase \"$*\" in *query-gpu*) echo 'Test GPU';; *) cat {self.gpu};; esac\n")
         sc = os.path.join(self.d, "systemctl")
         open(sc, "w").write(f"#!/bin/sh\ncase \"$*\" in *MainPID*) echo {os.getpid()};; esac\nexit 0\n")
         self.journal_file = os.path.join(self.d, "journal-swap.txt")

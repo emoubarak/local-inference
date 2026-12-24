@@ -28,10 +28,37 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 Most values also have an environment override (`EGPU_SWAP`, `EGPU_RUN`, `EGPU_MEMINFO`, `EGPU_NVSMI`, ...); see the
 top of `egpu`.
 
-## Status page
+## Page
 
-`EGPU_PAGE_HOST` (127.0.0.1), `EGPU_PAGE_PORT` (8435), `EGPU_PAGE_HOSTS` (extra accepted Host names, comma separated),
-`EGPU_BIN` (path of `egpu`).
+Config: `~/.config/egpu/page.json` or `$EGPU_PAGE_CONFIG` ([example](../config/page.example.json)). Every key is
+optional, and a part whose data is absent is not shown.
+
+| Key | Meaning |
+|---|---|
+| `title`, `host`, `port`, `allowed_hosts` | Defaults: Local inference, 127.0.0.1, 8435. Accepted `Host` names beyond localhost |
+| `llama_url`, `llama_swap_config`, `llama_swap_unit`, `egpu` | Where llama-swap and the arbiter are |
+| `groups` | The services listed: `id`, `kind` (`systemd`), `scope`, `unit`, `name`, `desc`, `links`, `readonly`, `private`, `noboot`; `llama` (URL, on the llama-swap item), `perf` (measurements file), `gen` (image/video catalog), `live` and `live_for` (show a CPU service in the diagram) |
+| `levels` | Level spec applied to `perf`: groups of criteria and models |
+| `perf_script` | Module with `empreinte(model)` that marks old measurements (default `page/perf_bench.py`) |
+| `tools` | Other command line generators: `{"groups": [{"title", "kind", "models": [{"id", "name", "proc", "files", "use", "command", "speed", "size", "runs_on", "note"}]}]}` |
+| `comfy_url`, `comfy_models_dir` | ComfyUI queue and model folder, for the catalog |
+| `io` | `{"key": [[inputs], [outputs]]}` per library entry |
+| `model_notes`, `hide_models` | `[[regex, text]]` shown per model; regex of models left out of the library |
+| `agents`, `sessions_dir` | `{process name: label}` of agent programs, and a folder of `<pid>.json` session files (`cwd`, `procStart`) |
+| `programs` | `[{"match": regex, "name": label}]` for command lines the diagram cannot name itself |
+| `face_swap` | `{"name", "use", "dirs"}`: a library entry shown when the folders exist |
+| `engines` | Process names counted as inference engines outside llama-swap |
+| `gpu_label`, `igpu_label`, `series`, `timezone` | Labels, chart colours `[[model id, "s1"]]`, time zone of the times shown |
+| `logos` | A JavaScript file defining `const LOGOS = {name: {d, c}}` (model and client logos; none shipped) |
+| `icons_dir` | Folder with `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` |
+| `hub_origin` | Origin of a page that frames this one and sends `{hub: "theme", theme}` messages. Off when empty |
+
+`page.json` also has environment overrides: `EGPU_PAGE_HOST`, `EGPU_PAGE_PORT`, `EGPU_PAGE_HOSTS`, `EGPU_BIN`,
+`EGPU_SWAP`.
+
+`GET /api/status`, `GET /api/gpu-busy` (`{"busy": bool, "why": [...]}`, for clients that should pause while the card
+does something else than serving a LLM), `GET /api/logs/ID`, and `POST /api/ID/ACTION[/MODEL]` with the header
+`X-Services: 1`.
 
 ## Python clients
 

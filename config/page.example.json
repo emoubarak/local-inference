@@ -1,0 +1,18 @@
+{
+  "title": "Local inference",
+  "llama_url": "http://127.0.0.1:8080",
+  "llama_swap_config": "~/.config/llama-swap/config.yaml",
+  "gpu_label": "My GPU",
+  "allowed_hosts": [],
+  "agents": {"claude": "Claude"},
+  "programs": [{"match": "facecam/bridge\\.py", "name": "Live face swap"}],
+  "model_notes": [["embed", "Turns text into numbers to search by meaning"]],
+  "groups": [
+    {"title": "Model services", "items": [
+      {"id": "llama", "kind": "systemd", "scope": "user", "unit": "llama-swap.service", "name": "Model server (llama-swap)",
+       "desc": "Local OpenAI-compatible API", "llama": "http://127.0.0.1:8080", "perf": "~/.local/share/egpu/perf.json"},
+      {"id": "egpu", "kind": "systemd", "scope": "user", "unit": "egpu.service", "name": "GPU arbiter (egpu)",
+       "desc": "Default model, reservations, RAM pressure"}
+    ]}
+  ]
+}
