@@ -84,6 +84,17 @@ class Page(t.Base):
         self.page.CFG.pop("timezone")
         self.assertEqual(self.page.shown_times("before 01:30"), "before 01:30")
 
+    def test_a_retired_model_does_not_hide_outdated_measurements(self):
+        script = os.path.join(self.d, "perf.py")
+        with open(script, "w") as fh:
+            fh.write("def empreinte(m):\n    return {'kept': 'new'}[m]\n")
+        perf = os.path.join(self.d, "perf.json")
+        with open(perf, "w") as fh:
+            json.dump({"models": {"gone": {"fingerprint": "x"}, "kept": {"fingerprint": "old"}}}, fh)
+        self.page.CFG["perf_script"] = script
+        d = self.page.perf_ref(perf)["models"]
+        self.assertEqual((d["kept"]["stale"], "stale" in d["gone"]), (True, False))
+
     def test_gpu_busy(self):
         self.assertEqual(json.loads(self.call("/api/gpu-busy")[1]), {"busy": False, "why": []})
         with open(self.gpu, "w") as fh:

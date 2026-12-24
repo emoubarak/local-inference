@@ -312,7 +312,11 @@ def perf_ref(file):
         try:
             spec = importlib.util.spec_from_file_location("perf_script", script())
             mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-            emp = {m: mod.empreinte(m) for m in d.get("models", {})}
+            for m in d.get("models", {}):
+                try:
+                    emp[m] = mod.empreinte(m)
+                except Exception:          # a retired model has no entry left: the others are still checked
+                    pass
         except Exception as e:
             emp = {"_error": str(e)}
         _perf_cache[file] = (time.monotonic(), emp)
