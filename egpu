@@ -21,6 +21,8 @@ Commands:
                                                    taken; a reservation or another program goes first after a delay
   egpu wait SLOT|none [--max 5m]                   wait until the GPU holds that slot
   egpu step | egpu daemon
+  egpu serve                                       the web page (page/server.py)
+  egpu install [--enable] | uninstall [--purge] | doctor [--json] | config [--path]
 Exit codes: 75 = GPU taken or waited too long, 2 = usage error. No request content is ever read: only the "is processing"
 flag of llama-server's /slots.
 """
@@ -32,8 +34,10 @@ CODE_TAKEN = 75
 
 # ---- configuration -----------------------------------------------------------------------------------------------
 
-CONFIG_PATH = E("EGPU_CONFIG") or os.path.join(E("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                                               "egpu", "config.toml")
+HERE = os.path.dirname(os.path.realpath(__file__))
+INSTANCE = os.path.expanduser(E("EGPU_HOME") or os.path.join(E("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                                                             "egpu"))
+CONFIG_PATH = E("EGPU_CONFIG") or os.path.join(INSTANCE, "config.toml")
 
 SLOT_DEFAULTS = {
     "model": "",              # llama-swap model id
@@ -145,7 +149,7 @@ CGROUP = setting("EGPU_CGROUP", "paths", "cgroup", "") or \
     f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
 RECLAIM_EXCLUDE = re.compile(section("reclaim").get("exclude", r"llama-swap|egpu|llama-server"), re.I)
 KILL_PATTERNS = [re.compile(p) for p in section("kill").get("patterns", [])]
-SESSION_NAMES = tuple(section("sessions").get("process_names", ["claude"]))
+SESSION_NAMES = tuple(section("sessions").get("process_names", []))
 # agents that may not switch models: (substring of the command line, exact process name, name)
 AGENTS = [(a.get("match"), a.get("comm"), a["name"]) for a in CONF.get("guarded_agents", [])]
 
@@ -1383,7 +1387,9 @@ def status():
 def cmd_status(a):
     d = status()
     if a.json:
-        print(json.dumps(public(d), ensure_ascii=False))
+        verbs, tool = common()
+        print(json.dumps({**public(d), "tool": "egpu", "config": CONFIG_PATH, "units": verbs.unit_rows(tool)},
+                         ensure_ascii=False))
         return 0
     hm = lambda t: time.strftime("%H:%M", time.localtime(t))
     state = "" if d["gpu_state"] in (None, "ready") else f" ({d['gpu_state']})"
@@ -1423,8 +1429,21 @@ def uptime_s():
         return 1e9
 
 
+def notify_command(title, text):
+    """The owner's notifier (top-level notify_command, an argument list): the message as JSON on its stdin."""
+    message = json.dumps({"tool": "egpu", "title": title, "body": text, "url": "", "level": "info"})
+    try:
+        argv = [os.path.expanduser(x) for x in CONF["notify_command"]]
+        return subprocess.run(argv, input=message, capture_output=True, text=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def notify(title, text):
-    """Optional push notification ([notify] url, ntfy-style POST). ${VAR} comes from [notify] env_file."""
+    """Optional notification: notify_command when set and working, else [notify] url (ntfy-style POST), where ${VAR}
+    comes from [notify] env_file."""
+    if CONF.get("notify_command") and notify_command(title, text):
+        return True
     cfg = section("notify")
     url = E("EGPU_NOTIFY_URL", cfg.get("url", ""))
     if not url:
@@ -1449,7 +1468,7 @@ def notify(title, text):
 def boot_report():
     """After a reboot: 20 minutes in, notify whether the card got its model back. Once per boot."""
     after = float(section("notify").get("boot_report_after_s", 1200))
-    if not section("notify").get("url") or uptime_s() > after:
+    if not (section("notify").get("url") or CONF.get("notify_command")) or uptime_s() > after:
         return
     try:
         boot = open("/proc/sys/kernel/random/boot_id").read().strip()
@@ -1519,6 +1538,49 @@ def translate_argv(argv):
     return head + tail
 
 
+# ---- install, doctor, config (verbs.py) ------------------------------------------------------------------------------
+
+CONFIG_TEMPLATE = """# egpu configuration. Every key is optional; a commented example is config/egpu.example.toml of the engine.
+# [llama_swap]
+# url = "http://127.0.0.1:8080"
+#
+# Agent programs whose session owns a reservation taken with `egpu take` (no default):
+# [sessions]
+# process_names = ["my-agent"]
+#
+# notify_command = ["my-notifier"]   # gets a JSON message on stdin
+"""
+
+
+def effective_config():
+    out = {**CONF, "default": DEFAULT, "slots": SLOTS, "llama_swap": {"url": SWAP, "unit": SWAP_UNIT}}
+    url = section("notify").get("url", "")
+    if url and "${" not in url:      # the address itself is the secret of an ntfy topic
+        out["notify"] = {**section("notify"), "url": "(set)"}
+    return out
+
+
+def doctor_checks():
+    out = [("ok" if gpu_present() else "warning", "gpu", "nvidia-smi answers" if gpu_present() else
+            f"{NVSMI}: no card answers")]
+    answers = observe() is not None
+    out.append(("ok" if answers else "warning", "llama-swap", SWAP if answers else f"no answer from {SWAP}"))
+    if not SESSION_NAMES:
+        out.append(("warning", "sessions", "[sessions] process_names is empty: a reservation is not tied to a session"))
+    return out
+
+
+def common():
+    """The verbs module and this tool's description. Imported here only: other programs load this file as a module."""
+    sys.path.insert(0, HERE)
+    import verbs
+    units = {"egpu": ("daemon", ()), "egpu-page": ("serve", ())}
+    lines = {"egpu": ((f"After={SWAP_UNIT}.service",), ("Restart=always", "RestartSec=5", "TimeoutStopSec=20"))}
+    return verbs, verbs.Tool("egpu", os.path.join(HERE, "egpu"), lambda: CONFIG_PATH, CONFIG_TEMPLATE, effective_config,
+                             units=units, checks=doctor_checks, variables=("EGPU_PAGE_CONFIG",), lines=lines,
+                             program=SYSTEMCTL)
+
+
 def parser():
     ap = argparse.ArgumentParser(prog="egpu", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -1546,6 +1608,15 @@ def parser():
     p = sp.add_parser("status"); p.add_argument("--json", action="store_true")
     sp.add_parser("daemon")
     sp.add_parser("step")
+    sp.add_parser("serve", help="run the web page")
+    p = sp.add_parser("install", help="write the config (never over yours) and the systemd user units")
+    p.add_argument("--enable", action="store_true", help="also enable and start the units")
+    p = sp.add_parser("uninstall", help="disable and remove the units written by install")
+    p.add_argument("--purge", action="store_true", help="also delete the config file")
+    p = sp.add_parser("doctor", help="check the installation; exit 1 only on a failure")
+    p.add_argument("--json", action="store_true")
+    p = sp.add_parser("config", help="show the effective configuration")
+    p.add_argument("--path", action="store_true", help="print the file's path only")
     return ap
 
 
@@ -1563,6 +1634,11 @@ def main(argv=None):
     if a.cmd != "daemon":                  # SIGTERM / SIGHUP: clean exit (the finally blocks write the state)
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, lambda n, _f: sys.exit(128 + n))
+    if a.cmd == "serve":
+        os.execv(sys.executable, [sys.executable, os.path.join(HERE, "page", "server.py")])
+    if a.cmd in ("install", "uninstall", "doctor", "config"):
+        a.command = a.cmd
+        return common()[0].run_common_verb(common()[1], a)
     if a.cmd == "step":
         print(json.dumps(public(reconcile()), ensure_ascii=False, default=str))
         return 0

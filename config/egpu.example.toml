@@ -1,5 +1,6 @@
 # ~/.config/egpu/config.toml (or $EGPU_CONFIG). Every key is optional; see docs/instance.md.
 default = "main"
+# notify_command = ["my-notifier"]   # message as JSON on stdin, tried before [notify] url
 
 [llama_swap]
 url = "http://127.0.0.1:8080"
@@ -40,6 +41,10 @@ preempt_s = 120
 
 # [kill]
 # patterns = ["^llama-server .*main-model"]   # default: what llama-swap started on the card
+
+# Agent programs whose session owns a reservation taken with `egpu take` (no default).
+# [sessions]
+# process_names = ["claude", "codex", "opencode"]
 
 # [notify]
 # url = "https://ntfy.sh/${NTFY_TOPIC}"

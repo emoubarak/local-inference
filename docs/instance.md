@@ -4,6 +4,8 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 `$EGPU_CONFIG`), plus systemd units and llama-swap config that point at your clone. Keep secrets in a separate env file.
 [config/egpu.example.toml](../config/egpu.example.toml) is a starting point.
 
+`EGPU_HOME` moves the whole instance folder (`config.toml`, `page.json`); `egpu config` shows what is in effect.
+
 ## Sections
 
 | Section | Keys |
@@ -16,8 +18,9 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 | `[thresholds]` | `critical_gb`, `psi_full_pct`, `psi_ceiling_gb`, `pressure_s`, `reclaim_max_gb`, `reclaim_every_s`, `lease_quiet_s`, `preempt_s`, `rest_s`, `gone_grace_s`, `step_s` |
 | `[reclaim]` | `exclude`: regex of cgroups never swapped out |
 | `[kill]` | `patterns`: regexes of model processes to kill at the RAM floor, matched on "argv0 basename + arguments". Default: what llama-swap started on the card |
-| `[sessions]` | `process_names`: parent processes that own a reservation (`release` without id) |
+| `[sessions]` | `process_names`: parent processes that own a reservation (`release` without id), and where the agent guard stops climbing. Empty by default: name your agent programs |
 | `[paths]` | `run`, `state`, `pin`, `meminfo`, `psi`, `cgroup`, `systemctl`, `systemd_run`, `journalctl`, `unit` |
+| `notify_command` | top-level argument list: gets `{"tool", "title", "body", "url", "level"}` as JSON on stdin; `[notify] url` is used when it is not set or fails |
 | `[notify]` | `url` (ntfy-style POST, `${VAR}` read from `env_file`), `env_file`, `host_name`, `boot_report_after_s`. Off without `url` |
 | `[[guarded_agents]]`, `[agent_guard]` | Agents (running on the local model) that may not run, take, pin or auto. `name`, `match` (substring of the command line), `comm` (exact process name); `exempt`, `may_use_remote_models`, `remote_model_regex` |
 | `[[borrow]]` | Exception to the guard for `run`: `command_regex`, and for a temporary script `script_contains`, `script_excludes` |

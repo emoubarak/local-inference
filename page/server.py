@@ -20,8 +20,9 @@ def path(p):
 
 
 def load_config():
-    file = os.environ.get("EGPU_PAGE_CONFIG") or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "egpu", "page.json")
+    home = os.environ.get("EGPU_HOME") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "egpu")
+    file = os.environ.get("EGPU_PAGE_CONFIG") or os.path.join(os.path.expanduser(home), "page.json")
     try:
         with open(file, encoding="utf-8") as fh:
             return json.load(fh)

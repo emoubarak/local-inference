@@ -1,0 +1,6 @@
+name = "egpu"
+summary = "Arbitrate one GPU and the host RAM between local LLMs served by llama-swap and everything else."
+command = "egpu"
+skill = "skills/egpu"
+approvals = false
+engine = false

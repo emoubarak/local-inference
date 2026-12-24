@@ -1,0 +1,17 @@
+[project]
+name = "local-inference"
+version = "0.1.0"
+description = "Arbitrate one GPU and the host RAM between local LLMs served by llama-swap and everything else."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+page = ["pyyaml"]
+
+[dependency-groups]
+dev = ["pyyaml", "ruff"]
+
+[tool.uv]
+package = false

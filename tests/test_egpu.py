@@ -115,6 +115,10 @@ class FakeSwap:
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
+# no process is a "session" by default: the tests name theirs, like an installation does
+SESSIONS = '\n[sessions]\nprocess_names = ["claude"]\n'
+
+
 class Base(unittest.TestCase):
     extra_config = ""
 
@@ -137,7 +141,8 @@ class Base(unittest.TestCase):
         os.chmod(nv, 0o755), os.chmod(sc, 0o755), os.chmod(jc, 0o755)
         env = {"EGPU_JOURNALCTL": jc, "EGPU_SWAP": f"http://127.0.0.1:{self.swap.port}", "EGPU_RUN": os.path.join(self.d, "run"),
                "EGPU_MEMINFO": self.mem, "EGPU_PSI": self.psi, "EGPU_NVSMI": nv, "EGPU_SYSTEMCTL": sc, "EGPU_GPU_WAIT": "0",
-               "EGPU_CONFIG": write_config(os.path.join(self.d, "config.toml"), self.extra_config),
+               "EGPU_CONFIG": write_config(os.path.join(self.d, "config.toml"), self.extra_config
+                                             + ("" if "[sessions]" in self.extra_config else SESSIONS)),
                "EGPU_CGROUP": os.path.join(self.d, "cgroup")}
         self._env = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
@@ -1107,7 +1112,7 @@ class LocalAgent(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="egpu-agent-")
         self.addCleanup(shutil.rmtree, d, True)
         old = os.environ.get("EGPU_CONFIG")
-        os.environ["EGPU_CONFIG"] = write_config(os.path.join(d, "config.toml"))
+        os.environ["EGPU_CONFIG"] = write_config(os.path.join(d, "config.toml"), SESSIONS)
         self.e = load_egpu("egpu_agents")
         os.environ.pop("EGPU_CONFIG") if old is None else os.environ.__setitem__("EGPU_CONFIG", old)
 

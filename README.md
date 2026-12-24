@@ -26,18 +26,20 @@ Linux with systemd user services, Python 3.11 or later (standard library only), 
 llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`). PyYAML is optional: the page
 uses it to read context sizes and image support from the llama-swap config, and `page/perf_bench.py` needs it.
 
-## Install and use
+## Install
 
 ```sh
 git clone https://github.com/emoubarak/local-inference ~/local-inference
-mkdir -p ~/.config/egpu ~/.config/systemd/user ~/.local/bin
 ln -s ~/local-inference/egpu ~/.local/bin/egpu
+mkdir -p ~/.config/egpu
 cp ~/local-inference/config/egpu.example.toml ~/.config/egpu/config.toml   # set your llama-swap model ids
-cp ~/local-inference/systemd/egpu.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now egpu
+egpu install --enable      # systemd user units: the arbiter and the page (your config is never overwritten)
+egpu doctor
 ```
 
-Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples/llama-swap.yaml)). Then:
+Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples/llama-swap.yaml)).
+
+## Use
 
 ```sh
 egpu status                                   # who holds the card, what is wanted, free RAM
@@ -45,17 +47,29 @@ egpu run gpu --reason render -- ./render.sh   # the card for one command
 id=$(egpu take ram --duration 1h); egpu release "$id"
 egpu pin fast --duration 3h; egpu auto        # manual choice, then back to the default
 egpu usage -- ./nightly-job.sh                # a job using the local model; yields to reservations
-python3 page/server.py                        # the page on http://127.0.0.1:8435
+egpu serve                                    # the page on http://127.0.0.1:8435
 ```
 
-Every setting is described in [docs/instance.md](docs/instance.md).
+`egpu --help` lists every verb.
+
+## Configuration
+
+`~/.config/egpu/config.toml` (and `page.json` for the page), or the same files in the folder `EGPU_HOME`, or the file
+named by `EGPU_CONFIG` (`EGPU_PAGE_CONFIG` for the page). Every setting: [docs/instance.md](docs/instance.md).
 
 ## Scope
 
 - Owns the GPU and RAM reservations of one machine, unloading under RAM pressure, and the status page.
 - Does not serve models or download them. llama-swap and llama.cpp do the serving.
 - Needs Linux, systemd user services, `nvidia-smi` and llama-swap.
-- Works with ComfyUI, pi, opencode and an ntfy-style notify URL if present. Without them, the catalog, plugins and alerts are absent.
+
+## Works with
+
+Each one is optional.
+
+- ComfyUI if present: its queue and models in the catalog. Without it, the catalog is absent.
+- pi and opencode if present: the plugins of `plugins/`, the only harness-specific code.
+- Your notifier through `notify_command`, or an ntfy-style `[notify] url`, if set. Without them, no alert.
 
 ## Data sources
 
@@ -66,7 +80,7 @@ Links checked 2026-12-24.
 - Models: the local [llama-swap](https://github.com/mostlygeek/llama-swap) HTTP API.
 - Services and logs: local `systemctl` and `journalctl`.
 - Speeds, levels and catalog: your data files, the ComfyUI queue and model folder.
-- Alerts, if `[notify] url` is set: an HTTP POST with the [ntfy](https://docs.ntfy.sh/publish/) format.
+- Alerts, if set: your `notify_command`, else an HTTP POST to `[notify] url` in the [ntfy](https://docs.ntfy.sh/publish/) format.
 
 ## Tests
 
