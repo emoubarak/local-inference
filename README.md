@@ -1,6 +1,6 @@
 # local-inference
 
-<p align="center"><img src="docs/banner.svg" alt="local-inference: One GPU shared by your local LLM and everything else" width="100%"></p>
+<p align="center"><img src="docs/banner.svg" alt="local-inference: One GPU shared by your local LLM and everything else" width="640"></p>
 
 [![tests](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
@@ -26,6 +26,7 @@ uses it to read context sizes and image support from the llama-swap config, and 
 
 ```sh
 git clone https://github.com/emoubarak/local-inference ~/local-inference
+mkdir -p ~/.local/bin
 ln -s ~/local-inference/egpu ~/.local/bin/egpu
 mkdir -p ~/.config/egpu
 cp ~/local-inference/config/egpu.example.toml ~/.config/egpu/config.toml   # set your llama-swap model ids
@@ -39,7 +40,23 @@ Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples
 
 A reservation from start to end (run against a fake llama-swap and GPU):
 
-<p align="center"><img src="docs/reserve.svg" alt="egpu status, then egpu run gpu frees the model, runs the command and gives the card back" width="100%"></p>
+```text
+$ egpu status
+GPU: main · wanted: main (loaded (no automatic switch))
+RAM: 52.0 GB available · daemon: active
+  25/12 02:13 loading main (52 GB available)
+$ egpu run gpu --reason render -- ./render.sh
+[egpu] waiting: main being freed
+[egpu] gpu reservation d2b71fc2 granted (render), 52 GB available
+rendering with the whole card
+[egpu] reservation d2b71fc2 released (exit 0): the daemon brings the model back
+$ egpu status
+GPU: main · wanted: main (loaded (no automatic switch))
+RAM: 52.0 GB available · daemon: active
+  25/12 02:13 loading main (52 GB available)
+  25/12 02:14 unloading main
+  25/12 02:14 loading main (52 GB available)
+```
 
 ```sh
 egpu status                                   # who holds the card, what is wanted, free RAM
