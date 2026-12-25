@@ -45,15 +45,14 @@ $ egpu status
 GPU: main · wanted: main (loaded (no automatic switch))
 RAM: 52.0 GB available · daemon: active
   25/12 02:13 loading main (52 GB available)
-$ egpu run gpu --reason render -- ./render.sh
+$ egpu run gpu --reason render \
+    -- ./render.sh
 [egpu] waiting: main being freed
 [egpu] gpu reservation d2b71fc2 granted (render), 52 GB available
 rendering with the whole card
 [egpu] reservation d2b71fc2 released (exit 0): the daemon brings the model back
 $ egpu status
-GPU: main · wanted: main (loaded (no automatic switch))
-RAM: 52.0 GB available · daemon: active
-  25/12 02:13 loading main (52 GB available)
+...
   25/12 02:14 unloading main
   25/12 02:14 loading main (52 GB available)
 ```
