@@ -1,24 +1,20 @@
 # local-inference
 
+<p align="center"><img src="docs/banner.svg" alt="local-inference: One GPU shared by your local LLM and everything else" width="100%"></p>
+
+[![tests](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+**Give your GPU to a render or a game, and your local LLM comes back when it is done.**
+
 `egpu` shares one GPU between local LLMs served by [llama-swap](https://github.com/mostlygeek/llama-swap) and everything
 else that wants the card (image and video generation, a game, a benchmark, a background job), on a single Linux machine.
 
+- **One command reserves the card:** `egpu run gpu -- command` waits for requests in flight, empties it, runs, then the model returns.
+- **Host RAM is watched:** a model is unloaded when memory runs short.
+- **A web page** shows what runs on the card and who started it, with load and unload buttons.
+
 ![The page, rendered against a fake llama-swap, GPU and models](docs/page.png)
-
-## What it does
-
-- Keeps a default model on the GPU; other declared models ("slots") load on demand or when pinned.
-- `egpu run gpu -- command`: waits for requests in flight, empties the card, runs the command, then the model comes back.
-  `egpu run ram -- command` does the same for host memory, evicting only the models marked as heavy.
-- Refuses, from inside llama-swap, to load a model while the card is reserved or used by another CUDA program.
-- Unloads a model when host RAM runs short, then keeps that slot off for a while (doubling each time). Under a hard
-  floor it kills the model process without waiting for the request.
-- Tells apart a crash from a clean unload by reading llama-swap's journal.
-- pi and opencode plugins read the context window the loaded model really serves.
-- A web page shows what runs on the card, the iGPU and the processor and who started it (a reservation, a service,
-  a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
-  hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
-  image and video models.
 
 ## Requirements
 
@@ -41,6 +37,10 @@ Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples
 
 ## Use
 
+A reservation from start to end (run against a fake llama-swap and GPU):
+
+<p align="center"><img src="docs/reserve.svg" alt="egpu status, then egpu run gpu frees the model, runs the command and gives the card back" width="100%"></p>
+
 ```sh
 egpu status                                   # who holds the card, what is wanted, free RAM
 egpu run gpu --reason render -- ./render.sh   # the card for one command
@@ -51,6 +51,21 @@ egpu serve                                    # the page on http://127.0.0.1:843
 ```
 
 `egpu --help` lists every verb.
+
+## What it does
+
+- Keeps a default model on the GPU; other declared models ("slots") load on demand or when pinned.
+- `egpu run gpu -- command`: waits for requests in flight, empties the card, runs the command, then the model comes back.
+  `egpu run ram -- command` does the same for host memory, evicting only the models marked as heavy.
+- Refuses, from inside llama-swap, to load a model while the card is reserved or used by another CUDA program.
+- Unloads a model when host RAM runs short, then keeps that slot off for a while (doubling each time). Under a hard
+  floor it kills the model process without waiting for the request.
+- Tells apart a crash from a clean unload by reading llama-swap's journal.
+- pi and opencode plugins read the context window the loaded model really serves.
+- A web page shows what runs on the card, the iGPU and the processor and who started it (a reservation, a service,
+  a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
+  hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
+  image and video models.
 
 ## Configuration
 
