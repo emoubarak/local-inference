@@ -270,10 +270,18 @@ function ask(titre, texte, verbe){
 async function act(id, action, arg){
   const it = data.groups.flatMap(g=>g.items).find(i=>i.id===id);
   const timer = it.unit && it.unit.endsWith(".timer");
-  if(action === "stop" || action === "disable" || (action === "restart" && it.confirm) ||
+  if(action === "stop" || action === "disable" || action === "parallel" || (action === "restart" && it.confirm) ||
      (["restart","unload"].includes(action) && matchMedia("(pointer:coarse)").matches)){
     const verbe = action === "stop" && timer ? "Disable" : PHRASES[action];
-    if(!await ask(`${verbe} "${arg || it.name}"?`, arg ? "" : it.desc, verbe)){
+    let titre = `${verbe} "${arg || it.name}"?`, texte = arg ? "" : it.desc;
+    if(action === "parallel"){
+      const [mid, np] = String(arg || "").split(":");
+      const m = ((it.llama_info || {}).models || []).find(x => x.id === mid);
+      const o = m && ((m.parallel || {}).options || []).find(x => String(x.np) === np);
+      titre = `${verbe} "${m ? m.name : mid}"?`;
+      texte = `${o ? o.label + " — " : ""}the model server restarts and the model reloads; running chats are cut.`;
+    }
+    if(!await ask(titre, texte, verbe)){
       render();
       document.getElementById(id)?.querySelector("details.act>summary")?.focus();
       return;

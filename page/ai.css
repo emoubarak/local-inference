@@ -1,6 +1,9 @@
 #hw-detail-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
 .gpu-block{width:100%;margin:4px 0 8px}
 .gpu-title{font-size:12px;font-weight:600;color:var(--mut, #888);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 4px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.seg button[aria-current="true"]{background:var(--acc);color:var(--accfg)}
+@media (pointer:coarse){.seg button{min-height:44px}}
 .perf summary{cursor:pointer}
 details.perf>summary>svg,.pinrow>svg{width:18px;height:18px;flex:none;margin-right:8px;vertical-align:-4px}
 .perf-role{display:block;font-weight:400;font-size:12px}

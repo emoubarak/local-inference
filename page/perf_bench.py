@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measures llama-swap models and writes the file the page shows: writing and reading speed, an agent session,
-two-digit multiplications, load time and peak VRAM.
+two-digit multiplications, parallel-chat throughput (the same short generation at 1/2/4 concurrent chats,
+capped by the model's -np), load time and peak VRAM.
 
     egpu usage -- python3 page/perf_bench.py --out perf.json main-model fast-model
     python3 page/perf_bench.py --out perf.json --check main-model      # exit 1 if a model changed since measured
@@ -8,7 +9,7 @@ two-digit multiplications, load time and peak VRAM.
 
 Run it under `egpu usage`, not `egpu run gpu`: a gpu reservation forbids llama-swap to load the model. Each result
 carries a fingerprint of the model's llama-swap entry and of the files it names, so the page can mark it outdated."""
-import argparse, hashlib, json, os, random, re, subprocess, sys, threading, time, urllib.request
+import argparse, concurrent.futures, hashlib, json, os, random, re, subprocess, sys, threading, time, urllib.request
 
 CONFIG = os.environ.get("LLAMA_SWAP_CONFIG") or os.path.expanduser("~/.config/llama-swap/config.yaml")
 NVSMI = os.environ.get("EGPU_NVSMI", "nvidia-smi")
@@ -67,7 +68,38 @@ def ask(url, model, messages, tokens, temperature=0.3):
     out, prompt = usage.get("completion_tokens") or 0, usage.get("prompt_tokens") or 0
     return {"ttft": round(first - start, 2), "total": round(end - start, 2), "prompt": prompt, "text": text,
             "tok_s": round(out / max(end - first, 1e-3), 1), "read_tok_s": round(prompt / max(first - start, 1e-3)),
-            "reasoning_chars": len(thought)}
+            "reasoning_chars": len(thought), "out": out}
+
+
+def parallel_slots(model, path=CONFIG):
+    """(parallel slots, -c) from the model's llama-swap command: slots default 1, ctx None when absent."""
+    import yaml
+    with open(path, encoding="utf-8") as fh:
+        config = yaml.safe_load(fh) or {}
+    macros, entry = config.get("macros") or {}, (config.get("models") or {}).get(model) or {}
+    command = str(entry.get("cmd", ""))
+    for name, value in macros.items():
+        command = command.replace("${" + name + "}", str(value))
+    mn = re.search(r"(?:--parallel|-np)(?:\s+|=)(\d+)", command)
+    mc = re.search(r"(?:--ctx-size|-c)(?:\s+|=)(\d+)", command)
+    return (int(mn.group(1)) if mn else 1), (int(mc.group(1)) if mc else None)
+
+
+def measure_parallel(url, model, slots):
+    """The same short generation at 1, 2 and 4 concurrent chats (capped by the model's slots):
+    per-chat and aggregate tok/s — how the speed splits when several chats share one model."""
+    prompt = [{"role": "user", "content": "Write a continuous text about lighthouses, about 160 tokens, no list."}]
+    out = {}
+    for n in (1, 2, 4):
+        if n > slots:
+            continue
+        start = time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+            xs = list(pool.map(lambda _: ask(url, model, prompt, 160), range(n)))
+        wall = max(time.monotonic() - start, 1e-3)
+        out[str(n)] = {"per_chat": round(sum(x["tok_s"] for x in xs) / n, 1),
+                       "aggregate": round(sum(x["out"] for x in xs) / wall, 1)}
+    return out
 
 
 def document(words, seed):
@@ -132,6 +164,8 @@ def measure(url, model):
             else:
                 wrong.append(f"{a}x{b}={a * b} [{x['text'][:40]!r}]")
         res["arith"] = {"ok": right, "n": 40, "wrong": wrong}
+        slots, ctx = parallel_slots(model)
+        res["parallel"] = {"slots": slots, "ctx": ctx, "chats": measure_parallel(url, model, slots)}
     finally:
         done.set()
         watcher.join()

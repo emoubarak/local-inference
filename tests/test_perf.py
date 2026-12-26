@@ -58,6 +58,8 @@ class Bench(unittest.TestCase):
             self.assertEqual((m["arith"]["ok"], m["agent"]["requests"], m["context"], sorted(m["writing"])),
                              (40, 11, 4096, ["code", "prose", "tri"]))
             self.assertIn("load_s", m)
+            self.assertEqual(sorted(m["parallel"]["chats"]), ["1"])
+            self.assertEqual(bench.parallel_slots("m", config), (1, None))
             self.assertEqual(bench.main(args + ["--check"]), 0)
             with open(weights, "w") as fh:
                 fh.write("changed")

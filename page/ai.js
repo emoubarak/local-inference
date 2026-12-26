@@ -236,6 +236,8 @@ function showNode(key){
   const P = ((llamaItem().perf || {}).models || {})[id], fmt = v => Number(v).toLocaleString("en-GB");
   const perf = P && !P.error ? [["pen", "Writing", () => { const lo = Math.round(Math.min(...P.writing.prose)), hi = Math.round(Math.max(...P.writing.prose)); return hi - lo > 5 ? `${lo}-${hi}` : fmt(hi); }, "tok/s"], ["book", "Reading", () => fmt(Math.round(P.long.read_tok_s)), "tok/s"], ["box", "Context", () => fmt(Math.round(P.context / 1024)), "k"], ["check", "Accuracy", () => `${P.arith.ok}/${P.arith.n}`, ""]]
     .map(([ic, l, f, u]) => { try{ return `<div class="pf">${svg(I[ic])}<b>${esc(f())}</b><span>${esc(u)}</span><em>${esc(l)}</em></div>`; }catch(e){ return ""; } }).join("") : "";
+  if(P && P.parallel && P.parallel.chats){ const ks = Object.keys(P.parallel.chats).map(Number).sort((a, b) => a - b), bk = String(ks[ks.length - 1]), bv = P.parallel.chats[bk];
+    add("chat", "Parallel chats", `${bk} at once: ${bv.aggregate} tok/s total, ${bv.per_chat} tok/s each`); }
   const J = id ? esc(JSON.stringify(id)) : "", shut = "document.getElementById('hwdetail').close();";
   const btn = !id || !llamaItem().llama_info || llamaItem().llama_info.error ? "" : running ? `<button onclick="${shut}act('llama','unload',${J})">Unload</button>` : `<button class="primary" onclick="${shut}act('llama','load',${J})">Load</button>`;
   const kind = x.kind || (n.where ? kindOf(n) : ""), tab = levelOf(x.lib ? x.lib.key : keyOf(x)) ? "rank" : P ? "speed" : ["image", "video"].includes(kind) ? "gen" : "";
@@ -372,7 +374,9 @@ function speedTab(P){
     return `<figure class="bar-c"><figcaption>${svg(I[ic])}<b>${esc(t)}</b><span>${esc(u)}${low ? ", lower is better" : ""}</span></figcaption>` + ids.map(([k, c], i) => {
       const v = vs[i], label = v == null ? "–" : txt ? get(txt, M[k]) : fmtN(v);
       return `<div class="bar ${c} ${v != null && v === best ? "best" : ""}" title="${esc(M[k].name)}: ${esc(label)} ${esc(u)}"><span class="bn">${esc(shortName(M[k].name).replace(/ \(.*\)$/, "").replace(/ uncensored$/, ""))}</span><span class="bt"><i style="width:${v == null || !max ? 0 : Math.max(1.5, 100 * v / max)}%"></i></span><span class="bv">${esc(label)}</span></div>`; }).join("") + `</figure>`; };
-  return legend + `<div class="bars">${CH.map(chart).join("")}</div><details class="sub bench-note"><summary>${svg(I.clock)}Measured ${ids.map(([k]) => `${esc(shortName(M[k].name))} ${esc((M[k].measured || "").slice(0, 10))}`).join(" · ")}</summary>Same benchmark for every model, through llama-swap.</details>`;
+  const parKs = ids.flatMap(([k]) => M[k].parallel ? Object.keys((M[k].parallel || {}).chats || {}) : []);
+  const parChart = parKs.length ? [["chat", `Parallel chats (${Math.max(...parKs.map(Number))} at once, aggregate)`, "tok/s", 0, m => { const c = m.parallel && m.parallel.chats; if (!c) return null; const ks = Object.keys(c).map(Number).sort((a, b) => a - b); return c[String(ks[ks.length - 1])].aggregate; }]] : [];
+  return legend + `<div class="bars">${CH.concat(parChart).map(chart).join("")}</div><details class="sub bench-note"><summary>${svg(I.clock)}Measured ${ids.map(([k]) => `${esc(shortName(M[k].name))} ${esc((M[k].measured || "").slice(0, 10))}`).join(" · ")}</summary>Same benchmark for every model, through llama-swap.</details>`;
 }
 const tbl = (head, rows) => `<div class="perf-scroll"><table class="perf-t">${head ? `<thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` : ""}<tbody>${rows}</tbody></table></div>`;
 const h3 = (ic, t, s) => `<h3>${svg(I[ic])}${esc(t)}${s ? `<span>${esc(s)}</span>` : ""}</h3>`;
@@ -407,6 +411,7 @@ function allTab(P){
     ["  first 28k prompt (s)", m=>`${m.agent.first_s}`], ["  each ~430 tokens added (s, median / max)", m=>`${m.agent.append_median_s} / ${m.agent.append_max_s}`],
     ["Accuracy: 40 multiplications", m=>`${m.arith.ok}/${m.arith.n}`],
     ["Thinking despite effort none (chars)", m=>m.reasoning_chars ? fmt(m.reasoning_chars) : "none"],
+    ["Parallel chats: aggregate tok/s (per chat)", m=>m.parallel ? Object.entries(m.parallel.chats || {}).map(([n, v]) => `${n}: ${fmt(v.aggregate)} (${fmt(v.per_chat)})`).join(" · ") : null],
     ["Load time (s)", m=>fmt(m.load_s)], ["Peak VRAM (GB)", m=>m.vram_peak_gb], ["RAM held (GB)", m=>m.ram_gb],
     ["  + model file in page cache (GB, freeable)", m=>m.ram_file_gb],
     ["Context (tokens)", m=>fmt(m.context)], ["Measured", m=>m.measured],
@@ -445,8 +450,14 @@ function aiExtra(it, dis, p){
       + (E.leases||[]).map(b=>`<p class="sub">${esc(b.type==="gpu"?"GPU":"RAM")} reservation: ${esc(((data.live||{}).leases||{})[b.id]||b.id)}, ${b.granted?"granted":"waiting"} since ${H(b.start)}</p>`).join("")
       + rest.filter(w => !(E.reason||"").includes(w)).map(w => `<p class="sub">${esc(w)}</p>`).join("")
       + `</div>` : "";
+    const parBlock = (L.models || []).filter(m => m.parallel && m.parallel.options.length > 1).map(m => {
+      const P = m.parallel, cur = P.current || {};
+      const btns = P.options.map(o => { const on = o.np === cur.np && o.ctx === cur.ctx;
+        return `<button ${on ? `class="primary"` : ""} ${dis} aria-current="${on}" aria-label="Set ${esc(m.name)} to ${esc(o.label)}" onclick="act('${it.id}','parallel',${esc(JSON.stringify(m.id + ":" + o.np))})">${esc(o.label)}${on ? " ✓" : ""}</button>`; }).join("");
+      return `<div class="gpu-block"><div class="gpu-title">Parallel chats — ${esc(shortName((m.name || "").split(" (")[0]))}</div><div class="seg" role="group" aria-label="Parallel chats for ${esc(m.name)}">${btns}</div>${P.note ? `<p class="sub">${esc(P.note)}</p>` : ""}<p class="sub">Switching restarts the model server and reloads the model.</p></div>`;
+    }).join("");
     const mk = "models:" + it.id;
-    extra = pin + `<details class="gpu-block perf" data-k="${mk}"${openK.has(mk)?" open":""}><summary class="gpu-title">${svg(I.chat)}Load by hand (${L.models.length - autos.length})</summary>`
+    extra = pin + parBlock + `<details class="gpu-block perf" data-k="${mk}"${openK.has(mk)?" open":""}><summary class="gpu-title">${svg(I.chat)}Load by hand (${L.models.length - autos.length})</summary>`
       + arbiter + GPUS.map(([g,label])=>{const ms = L.models.filter(m=>(m.gpu||"rtx")===g);
       return ms.length?`<div class="gpu-block"><div class="gpu-title">${esc(label)}</div>${ms.map(line).join("")}</div>`:""}).join("")
       + (autos.length ? `<details class="gpu-block auto" data-k="${ak}"${openK.has(ak)?" open":""}><summary class="gpu-title">Automatic names (${autos.length})</summary>`
@@ -462,5 +473,5 @@ window.HOOKS = {
     renderHardware(d.hardware);
   },
   extra: aiExtra,
-  phrases: {load:"Load the model", unload:"Unload the model", auto:"Back to automatic"},
+  phrases: {load:"Load the model", unload:"Unload the model", auto:"Back to automatic", parallel:"Change parallel chats"},
 };

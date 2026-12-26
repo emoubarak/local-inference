@@ -66,6 +66,7 @@ optional, and a part whose data is absent is not shown.
 |---|---|
 | `title`, `host`, `port`, `allowed_hosts` | Defaults: Local inference, 127.0.0.1, 8435. Accepted `Host` names beyond localhost |
 | `llama_url`, `llama_swap_config`, `llama_swap_unit`, `egpu` | Where llama-swap and the arbiter are |
+| `parallel` | `{"model": {"note", "options": [{"np", "ctx", "label"}]}}`: parallel-slot choices offered in the page for a model (see below). Optional: without it, choices are generated for every `llama-server` command that carries `-c` |
 | `groups` | The services listed: `id`, `kind` (`systemd`), `scope`, `unit`, `name`, `desc`, `links`, `readonly`, `private`, `noboot`; `llama` (URL, on the llama-swap item), `perf` (measurements file), `gen` (image/video catalog), `live` and `live_for` (show a CPU service in the diagram) |
 | `levels` | Level spec applied to `perf`: groups of criteria and models |
 | `perf_script` | Module with `empreinte(model)` that marks old measurements (default `page/perf_bench.py`) |
@@ -88,6 +89,26 @@ optional, and a part whose data is absent is not shown.
 `GET /api/status`, `GET /api/gpu-busy` (`{"busy": bool, "why": [...]}`, for clients that should pause while the card
 does something else than serving a LLM), `GET /api/logs/ID`, and `POST /api/ID/ACTION[/MODEL]` with the header
 `X-Services: 1`.
+
+### Parallel chats (slots)
+
+A model whose llama-server command carries `-c` gets a "Parallel chats" chooser in its card, no
+configuration needed (plug-and-play): slots 1, 2, 4 (and the current count) keeping the `-c` value
+constant — it is the total KV pool the slots split, so each chat serves `pool / slots` (checked live
+on the reference engine; an instance whose server reads `-c` per slot declares its options instead).
+At least 8192 tokens per slot, at most 8 slots; a model without `-c` (other engines) gets no chooser.
+`parallel` in the page config overrides the generated choices per model (`ctx` is the `-c` value
+written) and can carry a `note` (for example the speeds measured on that machine). Choosing rewrites
+only that model's `-np`/`-c` in the llama-swap config (previous text kept in
+`<config>.parallel.bak`), restarts llama-swap and reloads the model; it refuses while the model is
+answering a chat, and restores the previous config if the model does not come back. `POST
+/api/llama/parallel/MODEL:NP` — only declared/generated options are accepted, never free numbers.
+
+The bench (`perf_bench.py`, and the instance audit that re-measures on fingerprint change) records
+the same generation at 1/2/4 concurrent chats in each model's `parallel` section (per-chat and
+aggregate tok/s); a slot change alters the command, hence the fingerprint, hence the re-measure.
+Clients that read the served window from the server (the pi and opencode plugins in `plugins/`)
+follow a slot switch on their own: the per-slot context is what `/v1/models` reports.
 
 ## Python clients
 
