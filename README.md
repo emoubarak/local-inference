@@ -1,20 +1,36 @@
+<div align="center">
+
 # local-inference
 
-<p align="center"><img src="docs/banner.svg" alt="local-inference: One GPU shared by your local LLM and everything else" width="640"></p>
+**Arbitrate one NVIDIA GPU and host RAM between local LLMs (`llama-swap`) and every other GPU job on Linux.**
 
-[![tests](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml)
-![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+[![Tests](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3a9bff)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3a9bff)
+![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-30d158)
 
-**Give your GPU to a render or a game, and your local LLM comes back when it is done.**
+<p>
+  <a href="#install">Quick Start</a> ·
+  <a href="#use">Usage</a> ·
+  <a href="#what-it-does">Features</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#scope">Scope</a>
+</p>
+
+<img src="docs/page.png" alt="local-inference status page showing active GPU model, reservations, RAM pressure, and benchmarks" width="100%">
+
+</div>
+
+---
+
+**Give your GPU to a render, image/video generator, or game, and your local LLM comes back automatically when it finishes.**
 
 `egpu` shares one GPU between local LLMs served by [llama-swap](https://github.com/mostlygeek/llama-swap) and everything
-else that wants the card (image and video generation, a game, a benchmark, a background job), on a single Linux machine.
+else that needs VRAM or RAM on a single Linux machine:
 
-- **One command reserves the card:** `egpu run gpu -- command` waits for requests in flight, empties it, runs, then the model returns.
-- **Host RAM is watched:** a model is unloaded when memory runs short.
-- **A web page** shows what runs on the card and who started it, with load and unload buttons.
-
-![The page, rendered against a fake llama-swap, GPU and models](docs/page.png)
+- **One command reserves the card:** `egpu run gpu -- command` waits for requests in flight, frees VRAM, runs your job, and reloads the default model afterwards.
+- **Host RAM guard:** automatically unloads heavy models under memory pressure before the OOM killer fires.
+- **Live web dashboard:** shows what holds the GPU/iGPU/CPU, who started it, and one-click load/unload controls.
 
 ## Requirements
 
