@@ -71,10 +71,10 @@ def ask(url, model, messages, tokens, temperature=0.3):
             "reasoning_chars": len(thought), "out": out}
 
 
-def parallel_slots(model, path=CONFIG):
+def parallel_slots(model, path=None):
     """(parallel slots, -c) from the model's llama-swap command: slots default 1, ctx None when absent."""
     import yaml
-    with open(path, encoding="utf-8") as fh:
+    with open(path or CONFIG, encoding="utf-8") as fh:
         config = yaml.safe_load(fh) or {}
     macros, entry = config.get("macros") or {}, (config.get("models") or {}).get(model) or {}
     command = str(entry.get("cmd", ""))
