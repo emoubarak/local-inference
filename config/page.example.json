@@ -7,9 +7,10 @@
   "agents": {"claude": "Claude"},
   "programs": [{"match": "facecam/bridge\\.py", "name": "Live face swap"}],
   "model_notes": [["embed", "Turns text into numbers to search by meaning"]],
-  "parallel": {"main-model": {"note": "Measured on this machine.", "options": [
-    {"np": 1, "ctx": 262144, "label": "1 chat · 262k each"},
-    {"np": 4, "ctx": 262144, "label": "4 chats · 64k each"}]}},
+  "parallel": {"main-model": {"options": [
+    {"np": 1, "ctx": 262144, "kvu": false},
+    {"np": 2, "ctx": 262144, "kvu": true},
+    {"np": 4, "ctx": 262144, "kvu": true}]}},
   "groups": [
     {"title": "Model services", "items": [
       {"id": "llama", "kind": "systemd", "scope": "user", "unit": "llama-swap.service", "name": "Model server (llama-swap)",

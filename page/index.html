@@ -278,8 +278,9 @@ async function act(id, action, arg){
       const [mid, np] = String(arg || "").split(":");
       const m = ((it.llama_info || {}).models || []).find(x => x.id === mid);
       const o = m && ((m.parallel || {}).options || []).find(x => String(x.np) === np);
-      titre = `${verbe} "${m ? m.name : mid}"?`;
-      texte = `${o ? o.label + " — " : ""}the model server restarts and the model reloads; running chats are cut.`;
+      const shortM = m ? (m.name || mid).split(" (")[0] : mid;
+      titre = `${verbe} "${shortM}"?`;
+      texte = `${o ? `${o.label}${o.sub ? ` (${o.sub})` : ""} — ` : ""}restarts the model server and reloads the model; active chats are cut.`;
     }
     if(!await ask(titre, texte, verbe)){
       render();

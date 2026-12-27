@@ -1,8 +1,19 @@
 #hw-detail-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
 .gpu-block{width:100%;margin:4px 0 8px}
 .gpu-title{font-size:12px;font-weight:600;color:var(--mut, #888);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 4px}
-.seg{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
-.seg button[aria-current="true"]{background:var(--acc);color:var(--accfg)}
+.par-box{display:grid;gap:8px;padding:12px 14px;border-radius:14px;background:var(--zone)}
+.par-box .sub{margin:0}
+.par-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;color:var(--fg)}
+.par-h>span:first-child{display:inline-flex;align-items:center;gap:7px}
+.par-h svg{width:16px;height:16px;color:var(--mut)}
+.par-sub{font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;padding:3px;border-radius:11px;background:var(--bg2)}
+.seg button{display:grid;gap:1px;justify-items:center;align-content:center;padding:7px 6px;min-height:40px;border-radius:8.5px;background:transparent;color:var(--mut);font-weight:500}
+.seg button b{font:600 13.5px/1.15 var(--font);color:inherit}
+.seg button span{font:500 11.5px/1.15 var(--font);opacity:.82;font-variant-numeric:tabular-nums}
+.seg button[aria-checked="true"]{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 .5px var(--line2);cursor:default}
+.seg button[aria-checked="true"]:active{transform:none}
+@media (hover:hover) and (pointer:fine){.seg button[aria-checked="false"]:hover{background:color-mix(in srgb,var(--card) 45%,transparent);color:var(--fg)}.seg button[aria-checked="true"]:hover{background:var(--card)}}
 @media (pointer:coarse){.seg button{min-height:44px}}
 .perf summary{cursor:pointer}
 details.perf>summary>svg,.pinrow>svg{width:18px;height:18px;flex:none;margin-right:8px;vertical-align:-4px}

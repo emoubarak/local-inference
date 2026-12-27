@@ -86,52 +86,71 @@ def llama_gpus():
 
 NP_RE = re.compile(r"(?:--parallel|-np)(?:\s+|=)(\d+)")
 CTX_RE = re.compile(r"(?:--ctx-size|-c)(?:\s+|=)(\d+)")
+KVU_RE = re.compile(r"(?:^|\s)(?:--kv-unified|-kvu)(?=\s|$)")
 
 
 def cmd_parallel(cmd):
-    """(parallel slots, -c value) of a server command: slots default to 1, ctx to None when absent."""
+    """(parallel slots, -c value, kv_unified) of a server command: slots default to 1, ctx to None."""
     mn, mc = NP_RE.search(cmd or ""), CTX_RE.search(cmd or "")
-    return (int(mn.group(1)) if mn else 1), (int(mc.group(1)) if mc else None)
+    return (int(mn.group(1)) if mn else 1), (int(mc.group(1)) if mc else None), bool(KVU_RE.search(cmd or ""))
 
 
 def _ctx_label(n):
     return f"{n // 1024}k" if n >= 1024 else str(n)
 
 
-def parallel_options(model, cmd):
+def _parallel_sub(np_, ctx, kvu):
+    if np_ <= 1:
+        return _ctx_label(ctx)
+    return f"{_ctx_label(ctx)} shared" if kvu else f"{_ctx_label(ctx // np_)} each"
+
+
+def parallel_options(model, cmd, gpu=""):
     """Parallel-slot choices for a model, or None: nothing to switch on this command.
 
-    An instance may declare them in the page config (`parallel`: per model, `note` and `options`
-    of {"np", "ctx", "label"}; ctx is the -c value written). Plug-and-play default: the -c value
-    stays constant — it is the total KV pool the slots split (verified live on this engine:
-    -c 262144 with -np 4 serves 65536 per slot) — so slots 1, 2, 4 (and the current count) each
-    serve pool/slots, keeping at least 8192 tokens per slot."""
-    np_now, ctx_now = cmd_parallel(cmd)
-    declared = (CFG.get("parallel") or {}).get(model) or {}
+    An instance may declare them in the page config (`parallel`: per model, `false` to hide, or
+    `note` and `options` of {"np", "ctx", "kvu", "label", "sub"}). Plug-and-play default: skips
+    iGPU/embedding helpers and commands under 32k context; preserves `-kvu` (`--kv-unified`) when
+    present so multi-slot options share the full KV pool instead of slicing `-c`."""
+    np_now, ctx_now, kvu_now = cmd_parallel(cmd)
+    declared_map = CFG.get("parallel") or {}
+    if model in declared_map and not declared_map[model]:
+        return None
+    declared = declared_map.get(model) or {}
     opts = []
     for o in declared.get("options") or []:
         try:
-            opts.append({"np": int(o["np"]), "ctx": int(o["ctx"]),
-                         "label": str(o.get("label") or f"{int(o['np'])} chat(s) · {_ctx_label(int(o['ctx']) // int(o['np']))} each")})
+            n, c = int(o["np"]), int(o["ctx"])
+            kvu = bool(o["kvu"]) if "kvu" in o else (kvu_now if n > 1 else False)
+            opts.append({
+                "np": n, "ctx": c, "kvu": kvu,
+                "label": str(o.get("label") or f"{n} chat{'s' if n > 1 else ''}"),
+                "sub": str(o.get("sub") or _parallel_sub(n, c, kvu)),
+            })
         except (KeyError, TypeError, ValueError):
             pass
     if not opts:
-        if not ctx_now:
+        if gpu == "igpu" or "--embedding" in (cmd or "") or not ctx_now or ctx_now < 32768:
             return None
         for n in sorted({1, 2, 4, np_now}):
-            if ctx_now // n >= 8192:
-                opts.append({"np": n, "ctx": ctx_now,
-                             "label": f"{n} chat{'s' if n > 1 else ''} · {_ctx_label(ctx_now // n)} each"})
+            use_kvu = kvu_now if n > 1 else False
+            if use_kvu or ctx_now // n >= 8192:
+                opts.append({
+                    "np": n, "ctx": ctx_now, "kvu": use_kvu,
+                    "label": f"{n} chat{'s' if n > 1 else ''}",
+                    "sub": _parallel_sub(n, ctx_now, use_kvu),
+                })
     if len(opts) < 2:
         return None
-    return {"current": {"np": np_now, "ctx": ctx_now}, "options": opts, "note": str(declared.get("note") or "")}
+    return {"current": {"np": np_now, "ctx": ctx_now, "kvu": kvu_now},
+            "options": opts, "note": str(declared.get("note") or "")}
 
 
-def rewrite_parallel(text, model, np_, ctx):
-    """The llama-swap config text with one model's -np/-c set to the declared option.
+def rewrite_parallel(text, model, np_, ctx, kvu=None):
+    """The llama-swap config text with one model's -np/-c/(optional -kvu) set to the chosen option.
 
-    Scoped to the model's own block; a missing flag is inserted after the other one. Raises
-    ValueError when the model block or both flags are absent."""
+    Scoped to the model's own block; a missing flag is inserted after the other one. Validates the
+    resulting YAML before returning. Raises ValueError when the block or both flags are absent."""
     lines = text.splitlines(keepends=True)
     start = next((i for i, l in enumerate(lines) if re.match(rf"\s*{re.escape(model)}:\s*(#.*)?$", l)), None)
     if start is None:
@@ -152,7 +171,18 @@ def rewrite_parallel(text, model, np_, ctx):
         seg, n_ctx = NP_RE.subn(lambda m: m.group(0) + f" -c {ctx}", seg, count=1)
     if not n_np or not n_ctx:
         raise ValueError(f"no -np/-c pair to rewrite for {model}")
-    return "".join(lines[:start] + [seg] + lines[end:])
+    if kvu is True and not KVU_RE.search(seg):
+        seg = NP_RE.sub(lambda m: m.group(0) + " -kvu", seg, count=1)
+    elif kvu is False:
+        seg = re.sub(r"[ \t]+(?:--kv-unified|-kvu)(?=\s|$)", "", seg)
+    out = "".join(lines[:start] + [seg] + lines[end:])
+    try:
+        import yaml
+        if not isinstance(yaml.safe_load(out), dict):
+            raise ValueError("rewritten config is not a YAML mapping")
+    except Exception as e:
+        raise ValueError(f"invalid YAML after rewrite: {e}") from e
+    return out
 
 
 def _model_busy(base_url, model):
@@ -165,6 +195,14 @@ def _model_busy(base_url, model):
             return False
         with urllib.request.urlopen(proxy.rstrip("/") + "/slots", timeout=5) as r:
             return any(bool(s.get("is_processing")) for s in json.load(r))
+    except Exception:
+        return False
+
+
+def _model_running(base_url, model):
+    try:
+        with urllib.request.urlopen(base_url + "/running", timeout=5) as r:
+            return any(m.get("model") == model for m in json.load(r).get("running", []))
     except Exception:
         return False
 
@@ -191,23 +229,34 @@ def _wait_healthy(base_url, model, seconds=180):
     return False
 
 
-def set_parallel(base_url, model, np_):
-    """Apply a declared parallel option: rewrite -np/-c, restart llama-swap, reload the model.
+def _wait_server(base_url, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if llama_get(base_url, "/v1/models")[0] == 0:
+            return True
+        time.sleep(1)
+    return False
 
-    Restores the previous config when the model does not come back."""
+
+def set_parallel(base_url, model, np_):
+    """Apply a declared parallel option: rewrite -np/-c/-kvu, restart llama-swap, reload if running.
+
+    Restores the previous config when the server or model does not come back."""
     cmds, _ = llama_cmds()
-    par = parallel_options(model, cmds.get(model, ""))
+    gpus = llama_gpus()
+    par = parallel_options(model, cmds.get(model, ""), gpus.get(model, ""))
     opt = par and next((o for o in par["options"] if o["np"] == np_), None)
     if not opt:
         return 400, "Unknown parallel option (not declared for this model)."
-    if par["current"] == {"np": opt["np"], "ctx": opt["ctx"]}:
-        return 0, f"{model} already serves {opt['label']}."
+    if par["current"] == {"np": opt["np"], "ctx": opt["ctx"], "kvu": opt["kvu"]}:
+        return 0, f"{model} already serves {opt['label']} ({opt['sub']})."
     if _model_busy(base_url, model):
         return 400, "The model is answering a chat; switch again when it is idle."
+    was_running = _model_running(base_url, model)
     path_ = live.LLAMA_CONFIG
     try:
         text = open(path_, encoding="utf-8").read()
-        new = rewrite_parallel(text, model, opt["np"], opt["ctx"])
+        new = rewrite_parallel(text, model, opt["np"], opt["ctx"], opt["kvu"])
     except (OSError, ValueError) as e:
         return 500, f"{type(e).__name__}: {e}"
     unit = getattr(live, "LLAMA_UNIT", "llama-swap.service")
@@ -216,19 +265,19 @@ def set_parallel(base_url, model, np_):
         _write(backup, text)
         _write(path_, new)
         rc, _ = run(["systemctl", "--user", "restart", unit], 60)
-        ok = rc == 0 and _wait_healthy(base_url, model)
+        ok = rc == 0 and (_wait_healthy(base_url, model) if was_running else _wait_server(base_url))
     except OSError:
         ok = False
     if not ok:
         try:
             _write(path_, text)
             run(["systemctl", "--user", "restart", unit], 60)
-            _wait_healthy(base_url, model)
+            if was_running:
+                _wait_healthy(base_url, model)
         except OSError:
             pass
         return 500, f"{model} did not come back with {opt['label']}; previous config restored ({backup})."
-    per = opt["ctx"] // opt["np"]
-    return 0, f"{model}: {opt['label']} ({_ctx_label(per)} context each) — server restarted, model reloaded."
+    return 0, f"{model}: {opt['label']} ({opt['sub']}) — server restarted{', model reloaded' if was_running else ''}."
 
 def zone():
     name = CFG.get("timezone")
@@ -296,7 +345,7 @@ def llama_info(base_url):
         models = []
         for m in get("/v1/models").get("data", []):
             entry = {"id": m["id"], "name": m.get("name") or m["id"], "gpu": gpus.get(m["id"], ""), "ctx": m.get("context_length")}
-            par = parallel_options(m["id"], cmds.get(m["id"], ""))
+            par = parallel_options(m["id"], cmds.get(m["id"], ""), gpus.get(m["id"], ""))
             if par:
                 entry["parallel"] = par
             models.append(entry)

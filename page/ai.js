@@ -248,10 +248,22 @@ function showNode(key){
   const CL = x.lib ? x.lib.ctx_live : null;
   if(C) rows.unshift(`<dt>${svg(I.box)}Context</dt><dd>${esc(ctxK(C))} tokens (${esc(Number(C).toLocaleString("en-GB"))})${CL && CL !== C ? `, ${esc(ctxK(CL))} served now` : ""}</dd>`);
   else if(lv && lv.level && P && P.context) rows.unshift(`<dt>${svg(I.box)}Context</dt><dd>${Math.round(P.context / 1024)}k tokens</dd>`);
+  const mInfo = id ? ((llamaItem().llama_info || {}).models || []).find(m => m.id === id) : null;
+  const par = mInfo && mInfo.parallel && mInfo.parallel.options.length > 1 ? mInfo.parallel : null;
+  const parBox = !par ? "" : (() => {
+    const cur = par.current || {}, dis = busy.has("llama") ? "disabled" : "";
+    const curOpt = par.options.find(o => o.np === cur.np && o.ctx === cur.ctx && !!o.kvu === !!cur.kvu);
+    const btns = par.options.map(o => {
+      const on = o.np === cur.np && o.ctx === cur.ctx && !!o.kvu === !!cur.kvu;
+      const click = on ? "" : ` onclick="${shut}act('llama','parallel',${esc(JSON.stringify(id + ":" + o.np))})"`;
+      return `<button type="button" role="radio" aria-checked="${on}" ${dis} aria-label="${esc(o.label)}, ${esc(o.sub)}"${click}><b>${esc(o.label)}</b><span>${esc(o.sub)}</span></button>`;
+    }).join("");
+    return `<section class="par-box"><div class="par-h"><span>${svg(I.chat)}Parallel chats</span><span class="par-sub">${esc(curOpt ? curOpt.sub : "")}</span></div><div class="seg" role="radiogroup" aria-label="Parallel chats for ${esc(mInfo.name)}">${btns}</div>${par.note ? `<p class="sub">${esc(par.note)}</p>` : ""}</section>`;
+  })();
   const [word, ic] = st === "off" ? ["Off", "moon"] : ND_STATE[st] || [st, "help"];
   $("#hw-detail-title").textContent = (x.lib && x.lib.name) || n.name;
   $("#hw-detail-body").innerHTML = `<div class="fiche"><div class="fiche-h">${tile(x.lib ? x.lib.name : (n.models || [])[0] || n.name, x.kind || (n.where ? kindOf(n) : "box"), st === "off" ? "off" : st)}<span class="state-l ${esc(st)}">${svg(I[ic])}${esc(word)}</span>${btn}</div>`
-    + level + (perf && !(lv && lv.level) ? `<div class="pfs">${perf}</div>` : "") + (rows.length ? `<dl class="fiche-dl">${rows.join("")}</dl>` : "") + bench + `</div>`;
+    + level + (perf && !(lv && lv.level) ? `<div class="pfs">${perf}</div>` : "") + parBox + (rows.length ? `<dl class="fiche-dl">${rows.join("")}</dl>` : "") + bench + `</div>`;
   $("#hwdetail").showModal();
 }
 
@@ -450,14 +462,8 @@ function aiExtra(it, dis, p){
       + (E.leases||[]).map(b=>`<p class="sub">${esc(b.type==="gpu"?"GPU":"RAM")} reservation: ${esc(((data.live||{}).leases||{})[b.id]||b.id)}, ${b.granted?"granted":"waiting"} since ${H(b.start)}</p>`).join("")
       + rest.filter(w => !(E.reason||"").includes(w)).map(w => `<p class="sub">${esc(w)}</p>`).join("")
       + `</div>` : "";
-    const parBlock = (L.models || []).filter(m => m.parallel && m.parallel.options.length > 1).map(m => {
-      const P = m.parallel, cur = P.current || {};
-      const btns = P.options.map(o => { const on = o.np === cur.np && o.ctx === cur.ctx;
-        return `<button ${on ? `class="primary"` : ""} ${dis} aria-current="${on}" aria-label="Set ${esc(m.name)} to ${esc(o.label)}" onclick="act('${it.id}','parallel',${esc(JSON.stringify(m.id + ":" + o.np))})">${esc(o.label)}${on ? " ✓" : ""}</button>`; }).join("");
-      return `<div class="gpu-block"><div class="gpu-title">Parallel chats — ${esc(shortName((m.name || "").split(" (")[0]))}</div><div class="seg" role="group" aria-label="Parallel chats for ${esc(m.name)}">${btns}</div>${P.note ? `<p class="sub">${esc(P.note)}</p>` : ""}<p class="sub">Switching restarts the model server and reloads the model.</p></div>`;
-    }).join("");
     const mk = "models:" + it.id;
-    extra = pin + parBlock + `<details class="gpu-block perf" data-k="${mk}"${openK.has(mk)?" open":""}><summary class="gpu-title">${svg(I.chat)}Load by hand (${L.models.length - autos.length})</summary>`
+    extra = pin + `<details class="gpu-block perf" data-k="${mk}"${openK.has(mk)?" open":""}><summary class="gpu-title">${svg(I.chat)}Load by hand (${L.models.length - autos.length})</summary>`
       + arbiter + GPUS.map(([g,label])=>{const ms = L.models.filter(m=>(m.gpu||"rtx")===g);
       return ms.length?`<div class="gpu-block"><div class="gpu-title">${esc(label)}</div>${ms.map(line).join("")}</div>`:""}).join("")
       + (autos.length ? `<details class="gpu-block auto" data-k="${ak}"${openK.has(ak)?" open":""}><summary class="gpu-title">Automatic names (${autos.length})</summary>`

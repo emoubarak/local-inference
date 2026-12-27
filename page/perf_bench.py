@@ -86,16 +86,18 @@ def parallel_slots(model, path=None):
 
 
 def measure_parallel(url, model, slots):
-    """The same short generation at 1, 2 and 4 concurrent chats (capped by the model's slots):
-    per-chat and aggregate tok/s — how the speed splits when several chats share one model."""
-    prompt = [{"role": "user", "content": "Write a continuous text about lighthouses, about 160 tokens, no list."}]
+    """Short generation at 1, 2 and 4 concurrent chats (capped by the model's slots):
+    distinct prompts so concurrent chats do not artificially share a KV prefix."""
+    topics = ("lighthouses", "suspension bridges", "alpine glaciers", "mechanical watches")
+    prompts = [[{"role": "user", "content": f"Write a continuous text about {t}, about 160 tokens, no list."}]
+               for t in topics]
     out = {}
     for n in (1, 2, 4):
         if n > slots:
             continue
         start = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-            xs = list(pool.map(lambda _: ask(url, model, prompt, 160), range(n)))
+            xs = list(pool.map(lambda i: ask(url, model, prompts[i % len(prompts)], 160), range(n)))
         wall = max(time.monotonic() - start, 1e-3)
         out[str(n)] = {"per_chat": round(sum(x["tok_s"] for x in xs) / n, 1),
                        "aggregate": round(sum(x["out"] for x in xs) / wall, 1)}

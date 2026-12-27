@@ -92,23 +92,23 @@ does something else than serving a LLM), `GET /api/logs/ID`, and `POST /api/ID/A
 
 ### Parallel chats (slots)
 
-A model whose llama-server command carries `-c` gets a "Parallel chats" chooser in its card, no
-configuration needed (plug-and-play): slots 1, 2, 4 (and the current count) keeping the `-c` value
-constant — it is the total KV pool the slots split, so each chat serves `pool / slots` (checked live
-on the reference engine; an instance whose server reads `-c` per slot declares its options instead).
-At least 8192 tokens per slot, at most 8 slots; a model without `-c` (other engines) gets no chooser.
-`parallel` in the page config overrides the generated choices per model (`ctx` is the `-c` value
-written) and can carry a `note` (for example the speeds measured on that machine). Choosing rewrites
-only that model's `-np`/`-c` in the llama-swap config (previous text kept in
-`<config>.parallel.bak`), restarts llama-swap and reloads the model; it refuses while the model is
-answering a chat, and restores the previous config if the model does not come back. `POST
+A GPU model whose `llama-server` command carries `-c >= 32768` (excluding `--embedding` and iGPU
+helpers) gets a "Parallel chats" segmented control inside its detail sheet, no configuration needed
+(plug-and-play): slots 1, 2, 4 (and the current count). When the command uses `-kvu` / `--kv-unified`,
+multi-slot options keep `-kvu` and share the full KV pool dynamically (`262k shared`); without `-kvu`,
+slots split `-c` equally (`pool / slots`, at least 8192 tokens per slot).
+`parallel` in the page config overrides the generated choices per model (`false` hides the control;
+each option takes `np`, `ctx`, optional `kvu`, `label`, `sub`). Choosing rewrites only that model's
+`-np`/`-c`/`-kvu` in the llama-swap config (validated as YAML, previous text kept in
+`<config>.parallel.bak`), restarts llama-swap and reloads the model if it was running; it refuses
+while the model is answering a chat, and restores the previous config on failure. `POST
 /api/llama/parallel/MODEL:NP` — only declared/generated options are accepted, never free numbers.
 
 The bench (`perf_bench.py`, and the instance audit that re-measures on fingerprint change) records
-the same generation at 1/2/4 concurrent chats in each model's `parallel` section (per-chat and
-aggregate tok/s); a slot change alters the command, hence the fingerprint, hence the re-measure.
-Clients that read the served window from the server (the pi and opencode plugins in `plugins/`)
-follow a slot switch on their own: the per-slot context is what `/v1/models` reports.
+distinct prompts at 1/2/4 concurrent chats in each model's `parallel` section (per-chat and
+aggregate tok/s); a slot or `-kvu` change alters the command, hence the fingerprint, hence the
+re-measure. Clients that read the served window from the server (the pi and opencode plugins in
+`plugins/`) follow a slot switch on their own: the per-slot context is what `/v1/models` reports.
 
 ## Python clients
 

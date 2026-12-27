@@ -96,8 +96,8 @@ class Page(t.Base):
         self.assertEqual((d["kept"]["stale"], "stale" in d["gone"]), (True, False))
 
     def test_parallel_choice(self):
-        """A declared slot count rewrites only that model's -np/-c, restarts and reloads; busy or
-        undeclared choices are refused. Generated options need no declaration (plug-and-play)."""
+        """A declared slot count rewrites only that model's -np/-c/-kvu, restarts and reloads;
+        busy or undeclared choices are refused. Generated options skip iGPU/embedding/small ctx."""
         cfg = os.path.join(self.d, "swap.yaml")
         with open(cfg, "w") as fh:
             fh.write("models:\n"
@@ -105,7 +105,7 @@ class Page(t.Base):
                      "  fast-model:\n    cmd: llama-server -m /y.gguf -c 8192 -np 2\n")
         self.page.live.LLAMA_CONFIG = cfg
         self.page.CFG["parallel"] = {"main-model": {"options": [
-            {"np": 1, "ctx": 4096, "label": "1 chat"}, {"np": 4, "ctx": 4096, "label": "4 chats"}]}}
+            {"np": 1, "ctx": 4096, "kvu": False}, {"np": 4, "ctx": 4096, "kvu": True}]}}
         restarts = []
         self.page.run = lambda cmd, t: (restarts.append(cmd), (0, ""))[1]
         self.swap.guard = None  # the egpu guard layer is covered by test_egpu, not here
@@ -115,22 +115,33 @@ class Page(t.Base):
         code, body = self.call("/api/llama/parallel/main-model:4", "POST", ok)
         self.assertEqual(code, 200, body)
         text = open(cfg).read()
-        self.assertIn("-c 4096 -np 4", text)
+        self.assertIn("-c 4096 -np 4 -kvu", text)
         self.assertIn("-c 8192 -np 2", text)
         self.assertTrue(any("restart" in c for c in restarts))
         self.assertIn(t.MAIN, self.swap.loads)
         self.swap.busy = True
         self.assertEqual(self.call("/api/llama/parallel/main-model:1", "POST", ok)[0], 400)
-        self.assertIn("-c 4096 -np 4", open(cfg).read())
+        self.assertIn("-c 4096 -np 4 -kvu", open(cfg).read())
         self.swap.busy = False
-        out = self.page.rewrite_parallel("models:\n  m:\n    cmd: llama-server -c 4096\n", "m", 2, 4096)
-        self.assertIn("-c 4096 -np 2", out)
+        code, body = self.call("/api/llama/parallel/main-model:1", "POST", ok)
+        self.assertEqual(code, 200, body)
+        self.assertIn("-c 4096 -np 1", open(cfg).read())
+        self.assertNotIn("-kvu", open(cfg).read())
+        out = self.page.rewrite_parallel("models:\n  m:\n    cmd: llama-server -c 4096\n", "m", 2, 4096, True)
+        self.assertIn("-c 4096 -np 2 -kvu", out)
+        self.page.CFG["parallel"] = {"x": False}
+        self.assertIsNone(self.page.parallel_options("x", "llama-server -c 262144 -np 1"))
         self.page.CFG.pop("parallel")
         gen = self.page.parallel_options("x", "llama-server -c 262144 -np 1")
-        self.assertEqual([(o["np"], o["label"]) for o in gen["options"]],
-                         [(1, "1 chat · 256k each"), (2, "2 chats · 128k each"), (4, "4 chats · 64k each")])
+        self.assertEqual([(o["np"], o["label"], o["sub"]) for o in gen["options"]],
+                         [(1, "1 chat", "256k"), (2, "2 chats", "128k each"), (4, "4 chats", "64k each")])
+        gen_kvu = self.page.parallel_options("x", "llama-server -c 262144 -np 4 -kvu")
+        self.assertEqual([(o["np"], o["sub"], o["kvu"]) for o in gen_kvu["options"]],
+                         [(1, "256k", False), (2, "256k shared", True), (4, "256k shared", True)])
+        self.assertIsNone(self.page.parallel_options("x", "llama-server -c 65536 -np 1", gpu="igpu"))
+        self.assertIsNone(self.page.parallel_options("x", "llama-server --embedding -c 65536 -np 1"))
         self.assertIsNone(self.page.parallel_options("x", "python serve.py --port 1"))
-        self.assertIsNone(self.page.parallel_options("x", "llama-server -c 2048 -np 1"))
+        self.assertIsNone(self.page.parallel_options("x", "llama-server -c 16384 -np 1"))
 
     def test_gpu_busy(self):
         self.assertEqual(json.loads(self.call("/api/gpu-busy")[1]), {"busy": False, "why": []})
