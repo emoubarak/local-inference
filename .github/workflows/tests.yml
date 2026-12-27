@@ -17,4 +17,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --test plugins/context-window/context.test.mjs
+      - run: node --test plugins/context-window/context.test.mjs plugins/pi/local-model-wait.test.mjs

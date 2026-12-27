@@ -57,6 +57,9 @@ A measurements file may hold more fields (engine, quantization, quality tables, 
   `plugins`. `PI_CONTEXT_WINDOW=0` / `OPENCODE_CONTEXT_WINDOW=0` disable them.
 - `plugins/pi/bash-timeout.ts`: a default timeout for pi's bash tool (`PI_BASH_TIMEOUT_S`, 120).
 - `plugins/pi/token-speed.ts`: live generation speed in pi's footer (tokens/s while streaming, then the final rate; `PI_TOKEN_SPEED=0` disables).
+- `plugins/pi/local-model-wait.ts`: before a local request (and before compaction), waits until llama-swap has a GPU
+  model ready, instead of failing with HTTP 500 while the card is lent to a reservation; shows why in the footer
+  (`PI_LOCAL_WAIT=0` disables, `PI_LOCAL_WAIT_MIN=20` caps the wait).
 
 ## Page
 
