@@ -56,6 +56,7 @@ A measurements file may hold more fields (engine, quantization, quality tables, 
   local server really serves. Symlink the pi file into `~/.pi/agent/extensions/`; declare the opencode folder in its
   `plugins`. `PI_CONTEXT_WINDOW=0` / `OPENCODE_CONTEXT_WINDOW=0` disable them.
 - `plugins/pi/bash-timeout.ts`: a default timeout for pi's bash tool (`PI_BASH_TIMEOUT_S`, 120).
+- `plugins/pi/token-speed.ts`: live generation speed in pi's footer (tokens/s while streaming, then the final rate; `PI_TOKEN_SPEED=0` disables).
 
 ## Page
 
