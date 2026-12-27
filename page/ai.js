@@ -255,10 +255,11 @@ function showNode(key){
     const curOpt = par.options.find(o => o.np === cur.np && o.ctx === cur.ctx && !!o.kvu === !!cur.kvu);
     const btns = par.options.map(o => {
       const on = o.np === cur.np && o.ctx === cur.ctx && !!o.kvu === !!cur.kvu;
-      const click = on ? "" : ` onclick="${shut}act('llama','parallel',${esc(JSON.stringify(id + ":" + o.np))})"`;
+      const arg = `${id}:${o.np}:${o.kvu ? "kvu" : "split"}`;
+      const click = on ? "" : ` onclick="${shut}act('llama','parallel',${esc(JSON.stringify(arg))})"`;
       return `<button type="button" role="radio" aria-checked="${on}" ${dis} aria-label="${esc(o.label)}, ${esc(o.sub)}"${click}><b>${esc(o.label)}</b><span>${esc(o.sub)}</span></button>`;
     }).join("");
-    return `<section class="par-box"><div class="par-h"><span>${svg(I.chat)}Parallel chats</span><span class="par-sub">${esc(curOpt ? curOpt.sub : "")}</span></div><div class="seg" role="radiogroup" aria-label="Parallel chats for ${esc(mInfo.name)}">${btns}</div>${par.note ? `<p class="sub">${esc(par.note)}</p>` : ""}</section>`;
+    return `<section class="par-box"><div class="par-h"><span>${svg(I.chat)}Parallel chats</span><span class="par-sub">${esc(curOpt ? curOpt.sub : "")}</span></div><div class="seg" role="radiogroup" aria-label="Parallel chats for ${esc(mInfo.name)}" onkeydown="if(event.key==='ArrowRight'||event.key==='ArrowLeft'){const bs=[...this.querySelectorAll('button')];const i=bs.indexOf(document.activeElement);if(i>=0){event.preventDefault();bs[(i+(event.key==='ArrowRight'?1:-1)+bs.length)%bs.length].focus();}}">${btns}</div>${par.note ? `<p class="sub">${esc(par.note)}</p>` : ""}</section>`;
   })();
   const [word, ic] = st === "off" ? ["Off", "moon"] : ND_STATE[st] || [st, "help"];
   $("#hw-detail-title").textContent = (x.lib && x.lib.name) || n.name;
@@ -387,7 +388,8 @@ function speedTab(P){
       const v = vs[i], label = v == null ? "–" : txt ? get(txt, M[k]) : fmtN(v);
       return `<div class="bar ${c} ${v != null && v === best ? "best" : ""}" title="${esc(M[k].name)}: ${esc(label)} ${esc(u)}"><span class="bn">${esc(shortName(M[k].name).replace(/ \(.*\)$/, "").replace(/ uncensored$/, ""))}</span><span class="bt"><i style="width:${v == null || !max ? 0 : Math.max(1.5, 100 * v / max)}%"></i></span><span class="bv">${esc(label)}</span></div>`; }).join("") + `</figure>`; };
   const parKs = ids.flatMap(([k]) => M[k].parallel ? Object.keys((M[k].parallel || {}).chats || {}) : []);
-  const parChart = parKs.length ? [["chat", `Parallel chats (${Math.max(...parKs.map(Number))} at once, aggregate)`, "tok/s", 0, m => { const c = m.parallel && m.parallel.chats; if (!c) return null; const ks = Object.keys(c).map(Number).sort((a, b) => a - b); return c[String(ks[ks.length - 1])].aggregate; }]] : [];
+  const maxPar = parKs.length ? Math.max(...parKs.map(Number)) : 0;
+  const parChart = maxPar > 1 ? [["chat", `Parallel chats (${maxPar} at once, aggregate)`, "tok/s", 0, m => { const c = m.parallel && m.parallel.chats; return c && c[String(maxPar)] ? c[String(maxPar)].aggregate : null; }]] : [];
   return legend + `<div class="bars">${CH.concat(parChart).map(chart).join("")}</div><details class="sub bench-note"><summary>${svg(I.clock)}Measured ${ids.map(([k]) => `${esc(shortName(M[k].name))} ${esc((M[k].measured || "").slice(0, 10))}`).join(" · ")}</summary>Same benchmark for every model, through llama-swap.</details>`;
 }
 const tbl = (head, rows) => `<div class="perf-scroll"><table class="perf-t">${head ? `<thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` : ""}<tbody>${rows}</tbody></table></div>`;

@@ -137,7 +137,24 @@ class Page(t.Base):
                          [(1, "1 chat", "256k"), (2, "2 chats", "128k each"), (4, "4 chats", "64k each")])
         gen_kvu = self.page.parallel_options("x", "llama-server -c 262144 -np 4 -kvu")
         self.assertEqual([(o["np"], o["sub"], o["kvu"]) for o in gen_kvu["options"]],
-                         [(1, "256k", False), (2, "256k shared", True), (4, "256k shared", True)])
+                         [(1, "256k", True), (2, "256k shared", True), (4, "256k shared", True)])
+        # Comment lines and folded-line -kvu must not corrupt YAML or shadow cmd:
+        tricky = ("models:\n"
+                  "  m:\n"
+                  "    # old: -c 131072 -np 2 -kvu\n"
+                  "    cmd: >-\n"
+                  "      llama-server -m /m.gguf -c 262144 -np 4\n"
+                  "      -kvu -ub 1024\n")
+        rewritten = self.page.rewrite_parallel(tricky, "m", 1, 262144, False)
+        self.assertIn("# old: -c 131072 -np 2 -kvu", rewritten)
+        self.assertIn("llama-server -m /m.gguf -c 262144 -np 1\n      -ub 1024", rewritten)
+        # Same np with kvu vs split disambiguated by :kvu / :split
+        self.page.CFG["parallel"] = {"main-model": {"options": [
+            {"np": 4, "ctx": 4096, "kvu": False}, {"np": 4, "ctx": 4096, "kvu": True}]}}
+        code, body = self.call("/api/llama/parallel/main-model:4:kvu", "POST", ok)
+        self.assertEqual(code, 200, body)
+        self.assertIn("-c 4096 -np 4 -kvu", open(cfg).read())
+        self.page.CFG.pop("parallel")
         self.assertIsNone(self.page.parallel_options("x", "llama-server -c 65536 -np 1", gpu="igpu"))
         self.assertIsNone(self.page.parallel_options("x", "llama-server --embedding -c 65536 -np 1"))
         self.assertIsNone(self.page.parallel_options("x", "python serve.py --port 1"))

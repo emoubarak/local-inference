@@ -7,6 +7,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Fake(BaseHTTPRequestHandler):
+    seen_prompts = []
+
     def log_message(self, *a):
         pass
 
@@ -19,6 +21,7 @@ class Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         ask = d["messages"][-1]["content"]
+        Fake.seen_prompts.append(ask)
         words = ask.split()
         text = str(int(words[1]) * int(words[3])) if " x " in ask else "ok"
         self.send_response(200)
@@ -60,6 +63,10 @@ class Bench(unittest.TestCase):
             self.assertIn("load_s", m)
             self.assertEqual(sorted(m["parallel"]["chats"]), ["1"])
             self.assertEqual(bench.parallel_slots("m", config), (1, None))
+            Fake.seen_prompts.clear()
+            par4 = bench.measure_parallel(f"http://127.0.0.1:{srv.server_address[1]}", "m", 4)
+            self.assertEqual(sorted(par4), ["1", "2", "4"])
+            self.assertEqual(len(set(Fake.seen_prompts[-4:])), 4)
             self.assertEqual(bench.main(args + ["--check"]), 0)
             with open(weights, "w") as fh:
                 fh.write("changed")

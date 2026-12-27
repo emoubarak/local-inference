@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measures llama-swap models and writes the file the page shows: writing and reading speed, an agent session,
-two-digit multiplications, parallel-chat throughput (the same short generation at 1/2/4 concurrent chats,
+two-digit multiplications, parallel-chat throughput (distinct short prompts at 1/2/4 concurrent chats,
 capped by the model's -np), load time and peak VRAM.
 
     egpu usage -- python3 page/perf_bench.py --out perf.json main-model fast-model

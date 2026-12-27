@@ -275,12 +275,14 @@ async function act(id, action, arg){
     const verbe = action === "stop" && timer ? "Disable" : PHRASES[action];
     let titre = `${verbe} "${arg || it.name}"?`, texte = arg ? "" : it.desc;
     if(action === "parallel"){
-      const [mid, np] = String(arg || "").split(":");
-      const m = ((it.llama_info || {}).models || []).find(x => x.id === mid);
-      const o = m && ((m.parallel || {}).options || []).find(x => String(x.np) === np);
+      const [mid, np, mode] = String(arg || "").split(":");
+      const info = it.llama_info || {};
+      const m = (info.models || []).find(x => x.id === mid);
+      const o = m && ((m.parallel || {}).options || []).find(x => String(x.np) === np && (!mode || (oKvu => (mode === "kvu") === oKvu)(!!x.kvu)));
+      const running = (info.running || []).some(r => r.id === mid);
       const shortM = m ? (m.name || mid).split(" (")[0] : mid;
       titre = `Switch "${shortM}" to ${o ? o.label : np + " chats"}?`;
-      texte = `${o && o.sub ? o.sub + " — " : ""}restarts the model server and reloads the model; active chats are cut.`;
+      texte = `${o && o.sub ? o.sub + " — " : ""}restarts the model server${running ? " and reloads the model; active chats are cut" : ""}.`;
     }
     if(!await ask(titre, texte, verbe)){
       render();

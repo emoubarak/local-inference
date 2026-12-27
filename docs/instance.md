@@ -66,7 +66,7 @@ optional, and a part whose data is absent is not shown.
 |---|---|
 | `title`, `host`, `port`, `allowed_hosts` | Defaults: Local inference, 127.0.0.1, 8435. Accepted `Host` names beyond localhost |
 | `llama_url`, `llama_swap_config`, `llama_swap_unit`, `egpu` | Where llama-swap and the arbiter are |
-| `parallel` | `{"model": {"note", "options": [{"np", "ctx", "label"}]}}`: parallel-slot choices offered in the page for a model (see below). Optional: without it, choices are generated for every `llama-server` command that carries `-c` |
+| `parallel` | `{"model": false \| {"note", "options": [{"np", "ctx", "kvu", "label", "sub"}]}}`: parallel-slot choices in a model's detail sheet (see below). Optional: without it, choices are generated for GPU `llama-server` commands with `-c >= 32768` (excluding `--embedding` and iGPU) |
 | `groups` | The services listed: `id`, `kind` (`systemd`), `scope`, `unit`, `name`, `desc`, `links`, `readonly`, `private`, `noboot`; `llama` (URL, on the llama-swap item), `perf` (measurements file), `gen` (image/video catalog), `live` and `live_for` (show a CPU service in the diagram) |
 | `levels` | Level spec applied to `perf`: groups of criteria and models |
 | `perf_script` | Module with `empreinte(model)` that marks old measurements (default `page/perf_bench.py`) |
@@ -95,20 +95,21 @@ does something else than serving a LLM), `GET /api/logs/ID`, and `POST /api/ID/A
 A GPU model whose `llama-server` command carries `-c >= 32768` (excluding `--embedding` and iGPU
 helpers) gets a "Parallel chats" segmented control inside its detail sheet, no configuration needed
 (plug-and-play): slots 1, 2, 4 (and the current count). When the command uses `-kvu` / `--kv-unified`,
-multi-slot options keep `-kvu` and share the full KV pool dynamically (`262k shared`); without `-kvu`,
+multi-slot options keep `-kvu` and share the full KV pool dynamically (`256k shared`); without `-kvu`,
 slots split `-c` equally (`pool / slots`, at least 8192 tokens per slot).
 `parallel` in the page config overrides the generated choices per model (`false` hides the control;
 each option takes `np`, `ctx`, optional `kvu`, `label`, `sub`). Choosing rewrites only that model's
 `-np`/`-c`/`-kvu` in the llama-swap config (validated as YAML, previous text kept in
 `<config>.parallel.bak`), restarts llama-swap and reloads the model if it was running; it refuses
 while the model is answering a chat, and restores the previous config on failure. `POST
-/api/llama/parallel/MODEL:NP` — only declared/generated options are accepted, never free numbers.
+/api/llama/parallel/MODEL:NP[:kvu|:split]` — only declared/generated options are accepted, never free numbers.
 
 The bench (`perf_bench.py`, and the instance audit that re-measures on fingerprint change) records
 distinct prompts at 1/2/4 concurrent chats in each model's `parallel` section (per-chat and
 aggregate tok/s); a slot or `-kvu` change alters the command, hence the fingerprint, hence the
 re-measure. Clients that read the served window from the server (the pi and opencode plugins in
-`plugins/`) follow a slot switch on their own: the per-slot context is what `/v1/models` reports.
+`plugins/`) follow a slot switch on their own: `/v1/models` reports the per-slot window (or the
+shared pool size when `-kvu` is enabled).
 
 ## Python clients
 

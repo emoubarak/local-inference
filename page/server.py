@@ -133,7 +133,7 @@ def parallel_options(model, cmd, gpu=""):
         if gpu == "igpu" or "--embedding" in (cmd or "") or not ctx_now or ctx_now < 32768:
             return None
         for n in sorted({1, 2, 4, np_now}):
-            use_kvu = kvu_now if n > 1 else False
+            use_kvu = kvu_now
             if use_kvu or ctx_now // n >= 8192:
                 opts.append({
                     "np": n, "ctx": ctx_now, "kvu": use_kvu,
@@ -161,7 +161,9 @@ def rewrite_parallel(text, model, np_, ctx, kvu=None):
         if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= indent:
             end = i
             break
-    seg = "".join(lines[start:end])
+    block = lines[start:end]
+    code_idx = [i for i, l in enumerate(block) if not l.lstrip().startswith("#")]
+    seg = "".join(block[i] for i in code_idx)
 
     seg, n_np = NP_RE.subn(lambda m: m.group(0)[:-len(m.group(1))] + str(np_), seg, count=1)
     seg, n_ctx = CTX_RE.subn(lambda m: m.group(0)[:-len(m.group(1))] + str(ctx), seg, count=1)
@@ -174,8 +176,20 @@ def rewrite_parallel(text, model, np_, ctx, kvu=None):
     if kvu is True and not KVU_RE.search(seg):
         seg = NP_RE.sub(lambda m: m.group(0) + " -kvu", seg, count=1)
     elif kvu is False:
-        seg = re.sub(r"[ \t]+(?:--kv-unified|-kvu)(?=\s|$)", "", seg)
-    out = "".join(lines[:start] + [seg] + lines[end:])
+        cleaned = []
+        for ln in seg.splitlines(keepends=True):
+            indent_len = len(ln) - len(ln.lstrip(" \t"))
+            head, body = ln[:indent_len], ln[indent_len:]
+            body = re.sub(r"[ \t]+(?:--kv-unified|-kvu)(?=\s|$)", "", body)
+            body = re.sub(r"^(?:--kv-unified|-kvu)(?:[ \t]+|$)", "", body)
+            cleaned.append(head + body)
+        seg = "".join(cleaned)
+    new_code = seg.splitlines(keepends=True)
+    if len(new_code) != len(code_idx):
+        raise ValueError(f"unexpected line count rewriting {model}")
+    for pos, ln in zip(code_idx, new_code):
+        block[pos] = ln
+    out = "".join(lines[:start] + block + lines[end:])
     try:
         import yaml
         if not isinstance(yaml.safe_load(out), dict):
@@ -238,14 +252,16 @@ def _wait_server(base_url, seconds=30):
     return False
 
 
-def set_parallel(base_url, model, np_):
+def set_parallel(base_url, model, np_, kvu_mode=None):
     """Apply a declared parallel option: rewrite -np/-c/-kvu, restart llama-swap, reload if running.
 
     Restores the previous config when the server or model does not come back."""
     cmds, _ = llama_cmds()
     gpus = llama_gpus()
     par = parallel_options(model, cmds.get(model, ""), gpus.get(model, ""))
-    opt = par and next((o for o in par["options"] if o["np"] == np_), None)
+    want_kvu = True if kvu_mode == "kvu" else (False if kvu_mode == "split" else None)
+    opt = par and next((o for o in par["options"]
+                        if o["np"] == np_ and (want_kvu is None or bool(o["kvu"]) is want_kvu)), None)
     if not opt:
         return 400, "Unknown parallel option (not declared for this model)."
     if par["current"] == {"np": opt["np"], "ctx": opt["ctx"], "kvu": opt["kvu"]}:
@@ -615,9 +631,12 @@ def live_state(llama, g, catalog, services):
 
 def act(it, action, arg=None):
     if it.get("llama") and action == "parallel":
-        model, _, n = (arg or "").partition(":")
+        parts = (arg or "").split(":")
+        model = parts[0]
+        n = parts[1] if len(parts) > 1 else ""
+        mode = parts[2] if len(parts) > 2 and parts[2] in ("kvu", "split") else None
         try:
-            return set_parallel(it["llama"], model, int(n))
+            return set_parallel(it["llama"], model, int(n), mode)
         except ValueError:
             return 400, "Unknown parallel option."
     if it.get("llama") and action in ("load", "unload", "auto"):
