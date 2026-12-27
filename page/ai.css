@@ -10,7 +10,7 @@
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;padding:3px;border-radius:11px;background:var(--bg2)}
 .seg button{display:grid;gap:1px;justify-items:center;align-content:center;padding:7px 6px;min-height:40px;border-radius:8.5px;background:transparent;color:var(--mut);font-weight:500}
 .seg button b{font:600 13.5px/1.15 var(--font);color:inherit}
-.seg button span{font:500 11.5px/1.15 var(--font);opacity:.82;font-variant-numeric:tabular-nums}
+.seg button span{font:500 12px/1.15 var(--font);opacity:.82;font-variant-numeric:tabular-nums}
 .seg button[aria-checked="true"]{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 .5px var(--line2);cursor:default}
 .seg button[aria-checked="true"]:active{transform:none}
 @media (hover:hover) and (pointer:fine){.seg button[aria-checked="false"]:hover{background:color-mix(in srgb,var(--card) 45%,transparent);color:var(--fg)}.seg button[aria-checked="true"]:hover{background:var(--card)}}
