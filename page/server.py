@@ -675,9 +675,9 @@ def page():
     front_js = f"window.CONFIG={json.dumps(front)};".replace("</", "<\\/")
     html = html.replace("<title>Services</title>", f"<title>{TITLE}</title>")
     html = html.replace("<h1>Services</h1>", f"<h1>{TITLE}</h1>")
-    html = html.replace("<!--HEAD-->", f"<script>{front_js}{optional('logos')}</script><style>\n{read('ai.css')}</style>")
+    html = html.replace("<!--HEAD-->", f"<script>{front_js}{optional('logos')}</script><script>{read('picker.js')}</script><style>\n{read('ai.css')}</style>")
     html = html.replace("<!--TOP-->", '<section id="hardware" aria-label="Hardware diagram"></section>')
-    html = html.replace("<!--DIALOGS-->", '''<dialog id="hwdetail" aria-labelledby="hw-detail-title"><header class="dlg-head"><b id="hw-detail-title"></b><button type="button" onclick="document.getElementById('hwdetail').close()">Close</button></header><div id="hw-detail-body"></div></dialog><dialog id="bench" aria-labelledby="bench-title"><header class="dlg-head"><b id="bench-title">Benchmarks</b><button type="button" onclick="document.getElementById('bench').close()">Close</button></header><div class="tabs" id="bench-tabs" role="tablist" aria-label="Benchmarks"></div><div id="bench-body" role="tabpanel" tabindex="0"></div></dialog>''')
+    html = html.replace("<!--DIALOGS-->", '''<dialog id="hwdetail" aria-labelledby="hw-detail-title" tabindex="-1"><header class="dlg-head"><b id="hw-detail-title"></b><button type="button" onclick="document.getElementById('hwdetail').close()">Close</button></header><div id="hw-detail-body" tabindex="-1"></div></dialog><dialog id="bench" aria-labelledby="bench-title" tabindex="-1"><header class="dlg-head"><b id="bench-title">Benchmarks</b><button type="button" onclick="document.getElementById('bench').close()">Close</button></header><div class="tabs" id="bench-tabs" role="tablist" aria-label="Benchmarks"></div><div id="bench-body" role="tabpanel" tabindex="0"></div></dialog>''')
     html = html.replace("<!--HOOKS-->", f"<script>\n{read('ai.js')}</script>")
     return html.replace("/*INITIAL*/null", json.dumps(status()).replace("</", "<\\/"))
 

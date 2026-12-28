@@ -167,6 +167,21 @@ class Page(t.Base):
         d = json.loads(self.call("/api/gpu-busy")[1])
         self.assertEqual((d["busy"], d["why"]), (True, ["program some-game"]))
 
+    def test_page_shell_ships_the_product_design_contract(self):
+        """The page renders from the inlined initial status and uses the house picker and SVG icons, not native controls."""
+        html = self.call("/")[1].decode("utf-8")
+        self.assertIn("const INITIAL ={", html, "initial status inlined for the first paint")
+        self.assertNotIn("<select", html.lower())
+        self.assertNotIn('type="file"', html.lower())
+        self.assertIn('id="theme"', html)
+        self.assertIn('role="combobox"', html)
+        self.assertIn("pkStep", html)
+        self.assertIn("pkHTML(opts, shown", html)
+        self.assertIn('id:"logsContainer"', html)
+        for glyph in ("⋯", "✕", "▸", "▾", "—"):
+            self.assertNotIn(glyph, html)
+        self.assertIn('aria-label="More actions for', html)
+
 
 if __name__ == "__main__":
     unittest.main()
