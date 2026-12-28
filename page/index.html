@@ -341,7 +341,7 @@ function row(it){
   if(!it.readonly && on) menu += button("stop", timer ? "Disable" : "Stop", "stop");
   const extra = HOOKS.extra ? HOOKS.extra(it, dis, p) : "";
   const descLine = [it.kind === "pile" && st === "partial" ? it.desc : "", timer && on ? nextRun(it.next) : ""].filter(Boolean).join(". ");
-  const head = `<div class="menu-head"><b>${esc(it.name)}</b>${it.desc?`<span class="sub">${esc(it.desc)}</span>`:""}${it.unit?`<span class="unit">${esc(it.unit)}</span>`:""}</div>`;
+  const head = `<div class="menu-head"><b>${esc(it.name)}</b>${it.desc?`<span class="sub">${esc(it.desc)}</span>`:""}${it.unit || it.project ? `<span class="unit">${esc(it.unit || it.project)}</span>` : ""}</div>`;
   const badge = b ? '<span class="state busy">Working…</span>' : it.job_failed ? '<span class="state failed">Last run failed</span>'
     : st === "active" || st === "inactive" ? "" : `<span class="state ${esc(st)}">${esc(ETATS[st]||st)}</span>`;
   const links = it.links ? `<span class="links">${it.links.map(l=>`<a href="${esc(l.url.replace("{host}", location.hostname))}" target="_blank" rel="noopener" aria-label="${esc(l.name)} ${esc(it.name)}">${esc(l.name)}</a>`).join("")}</span>` : "";
