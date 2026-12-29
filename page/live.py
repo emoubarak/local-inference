@@ -518,9 +518,13 @@ USES = [("embed", "Embeddings", r"embedding"), ("small", "Small tasks", r"llm to
 def use_of(name):
     return next(((k, t) for k, t, r in USES if re.search(r, name or "", re.I)), ("chat", "Chat"))
 
-def llama_use(name):
-    """One line on what a model is for: [model_notes] = [[regex on the llama-swap name, text], ...]."""
-    return next((text for pattern, text in CFG.get("model_notes", []) if re.search(pattern, name or "", re.I)), "Chat model")
+def llama_use(name, model_id=None):
+    """One line on what a model is for: [model_notes] = [[regex on the llama-swap name, text], ...].
+    An image or vision claim is only shown when the llama-swap command enables vision."""
+    text = next((text for pattern, text in CFG.get("model_notes", []) if re.search(pattern, name or "", re.I)), "Chat model")
+    if re.search(r"\b(?:images?|pictures?|photos?|vision)\b", text, re.I) and (model_id or name) not in vision_ids():
+        return "Chat model"
+    return text
 
 
 def uncensored(name):
@@ -564,7 +568,7 @@ def vision_ids(config=None):
         models = {}
     for mid, m in models.items():
         cmd = " ".join(str((m or {}).get("cmd", "")).split())
-        if re.search(r"(^|\s)--mmproj\s", cmd):
+        if re.search(r"(^|\s)--mmproj\s", cmd) or re.search(r"(^|\s)--vision(?:\s|$)", cmd):
             ids.add(mid); continue
         cfg = re.search(r"--config\s+(\S+\.json)", cmd)
         if cfg:
@@ -641,7 +645,7 @@ def library(llama, catalog, services, nodes):
         kind, title = use_of(m["name"])
         add(title, kind, key="llama:" + m["id"], name=short(m["name"]), on=m["id"] in up, llama=m["id"], igpu=not rtx,
             nc=uncensored(m["name"]), ctx=contexts().get(m["id"]), ctx_live=m.get("ctx") if m["id"] in up else None,
-            info={"Model": m["name"], "Use": llama_use(m["name"]), "Runs on": CFG.get("igpu_label", "iGPU") if not rtx else CFG.get("gpu_label", "GPU") + (" + processor" if "CPU" in m["name"] and kind == "chat" else "")})
+            info={"Model": m["name"], "Use": llama_use(m["name"], m["id"]), "Runs on": CFG.get("igpu_label", "iGPU") if not rtx else CFG.get("gpu_label", "GPU") + (" + processor" if "CPU" in m["name"] and kind == "chat" else "")})
     busy = {x for n in nodes for x in n.get("models") or []}
     for g in (catalog or {}).get("groups", []):
         title = short(g["title"])

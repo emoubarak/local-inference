@@ -77,7 +77,7 @@ optional, and a part whose data is absent is not shown.
 | `tools` | Other command line generators: `{"groups": [{"title", "kind", "models": [{"id", "name", "proc", "files", "use", "command", "speed", "size", "runs_on", "note"}]}]}` |
 | `comfy_url`, `comfy_models_dir` | ComfyUI queue and model folder, for the catalog |
 | `io` | `{"key": [[inputs], [outputs]]}` per library entry |
-| `model_notes`, `hide_models` | `[[regex, text]]` shown per model; regex of models left out of the library |
+| `model_notes`, `hide_models` | `[[regex, text]]` shown per model (a note claiming images or vision falls back to `Chat model` unless the llama-swap command enables vision); regex of models left out of the library |
 | `agents`, `sessions_dir` | `{process name: label}` of agent programs, and a folder of `<pid>.json` session files (`cwd`, `procStart`) |
 | `programs` | `[{"match": regex, "name": label}]` for command lines the diagram cannot name itself |
 | `face_swap` | `{"name", "use", "dirs"}`: a library entry shown when the folders exist |

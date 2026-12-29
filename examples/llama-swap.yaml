@@ -13,3 +13,9 @@ models:
     cmd: >-
       /path/to/local-inference/egpu launch long --
       llama-server --model /models/long.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
+  mistral5-nano:
+    # NInfer accepts image input only with --vision in the command; --vision-residency alone does not.
+    cmd: >-
+      /path/to/local-inference/egpu launch vision --
+      ninfer-serve /models/mistral5-nano.ninfer
+      --vision --vision-residency overlay --media-cache-mib 256
