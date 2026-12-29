@@ -564,6 +564,10 @@ def vision_ids(config=None):
         models = {}
     for mid, m in models.items():
         cmd = " ".join(str((m or {}).get("cmd", "")).split())
+        if re.search(r"\bninfer-serve\b", cmd):
+            if re.search(r"(^|\s)--vision(?:\s|$)", cmd):
+                ids.add(mid)
+            continue
         if re.search(r"(^|\s)--mmproj\s", cmd):
             ids.add(mid); continue
         cfg = re.search(r"--config\s+(\S+\.json)", cmd)

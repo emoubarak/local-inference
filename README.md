@@ -37,6 +37,8 @@ else that needs VRAM or RAM on a single Linux machine:
 Linux with systemd user services, Python 3.11 or later (standard library only), an NVIDIA GPU with `nvidia-smi`,
 llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`). PyYAML is optional: the page
 uses it to read context sizes and image support from the llama-swap config, and `page/perf_bench.py` needs it.
+Image support is read from `--mmproj` or a JSON server config for llama.cpp-style servers, and from an explicit
+`--vision` flag for NInfer (`ninfer-serve`) commands; the JSON fallback does not apply to NInfer.
 
 ## Install
 
