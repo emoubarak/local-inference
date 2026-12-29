@@ -547,6 +547,8 @@ IO_KIND = {"chat": (["text"], ["text"]), "small": (["text"], ["text"]),
 
 LLAMA_CONFIG = os.path.expanduser("~/.config/llama-swap/config.yaml")
 _vision = {"mtime": None, "ids": set()}
+_NINFER = re.compile(r"(?:^|[\s/])ninfer(?:-serve)?(?=\s|$)", re.I)
+_VISION_ON = re.compile(r"(?:^|\s)--vision(?=\s|$)", re.I)
 
 def vision_ids(config=None):
     config = config or LLAMA_CONFIG
@@ -564,6 +566,10 @@ def vision_ids(config=None):
         models = {}
     for mid, m in models.items():
         cmd = " ".join(str((m or {}).get("cmd", "")).split())
+        if _VISION_ON.search(cmd):
+            ids.add(mid); continue
+        if _NINFER.search(cmd):
+            continue                                  # NInfer reads images only with --vision
         if re.search(r"(^|\s)--mmproj\s", cmd):
             ids.add(mid); continue
         cfg = re.search(r"--config\s+(\S+\.json)", cmd)
