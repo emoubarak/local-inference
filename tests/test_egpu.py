@@ -69,7 +69,7 @@ def load_egpu(name="egpu_under_test"):
 class FakeSwap:
 
     def __init__(self):
-        self.loaded, self.busy, self.guard, self.loads = None, False, None, []
+        self.loaded, self.busy, self.busy_slots, self.guard, self.loads = None, False, 1, None, []
         fs = self
 
         class H(BaseHTTPRequestHandler):
@@ -93,7 +93,8 @@ class FakeSwap:
                               "proxy": "http://127.0.0.1:1"})
                     return self._json(200, {"running": r})
                 if self.path == "/slots":
-                    return self._json(200, [{"id": 0, "is_processing": fs.busy}])
+                    return self._json(200, [{"id": i, "is_processing": bool(fs.busy and i < fs.busy_slots)}
+                                             for i in range(4)])
                 if self.path.startswith("/upstream/") and self.path.endswith("/health"):
                     m = self.path.split("/")[2]
                     fs.loaded = None
@@ -611,7 +612,7 @@ class OwnerQuiet(Base):
         r = self.e.reconcile()
         self.assertEqual(r["wanted"], self.e.NAMES[LONG])  # the owner keeps the card while the routine waits
         self.assertEqual(self.swap.loaded, LONG)
-        self.assertEqual(self.e.cmd_guard(type("A", (), {"slot": MAIN})()), 0)
+        self.assertEqual(self.e.cmd_guard(type("A", (), {"slot": self.e.NAMES[MAIN]})()), 0)
         self.assertTrue(self.e.available()[0])         # the owner's tools keep the card
         self.e.is_routine_pid = lambda pid: True
         self.assertFalse(self.e.available()[0])        # routine clients (tickets) yield
@@ -669,6 +670,36 @@ class OwnerQuiet(Base):
         self.hold_usage()
         self.steps(3)
         self.assertGreater(self.e.read_float(self.e.FILES["owner"]), owner)
+
+    def test_owner_request_alongside_a_routine_job_is_the_owner(self):
+        self.steps()
+        self.owner_used_for(10)
+        owner = self.e.read_float(self.e.FILES["owner"])
+        self.e.is_routine_pid = lambda pid: True
+        self.hold_usage()
+        self.swap.busy, self.swap.busy_slots = True, 2
+        self.steps(2)
+        self.assertGreater(self.e.read_float(self.e.FILES["owner"]), owner)
+        self.swap.busy_slots = 1
+        owner = self.e.read_float(self.e.FILES["owner"])
+        self.advance_clock(10)
+        self.steps(2)
+        self.assertEqual(self.e.read_float(self.e.FILES["owner"]), owner)
+
+    def test_empty_card_loads_and_changes_models_while_a_routine_waits(self):
+        self.swap.loaded = None
+        open(os.path.join(self.e.rundir(), self.e.FILES["owner"]), "w").write(str(self.t[0] - 10))
+        id_, fd, b = self.routine_lease()
+        self.steps()
+        self.assertEqual(self.swap.loaded, MAIN)       # the default model loads for the owner
+        self.assertEqual(self.e.wanted(self.state(), self.e.leases(), [], self.e.observe())[0], "main")
+        for slot in ("main", "fast", "long"):
+            self.assertEqual(self.e.cmd_guard(type("A", (), {"slot": slot})()), 0)
+        self.advance_clock(31 * 60)
+        self.steps(2)
+        self.assertIsNone(self.swap.loaded)
+        self.assertTrue(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.give_back(id_, fd)
 
     def test_a_routine_reservation_is_not_the_owner(self):
         self.steps()

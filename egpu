@@ -670,7 +670,7 @@ def refusal(slot, st, bx, mem=None, o=None, threshold=None):
     s = SLOTS[slot]
     if o is not None and NAMES.get(o.get("model")) == slot:
         return ""
-    if any(b["type"] == "gpu" for b in bx):
+    if any(b["type"] == "gpu" and claims_card(b) for b in bx):
         return "GPU reserved (egpu status)"
     if s["heavy"] and any(b["type"] == "ram" for b in bx):
         return "RAM reserved (egpu status)"
@@ -784,11 +784,23 @@ def claims_card(b, t=None):
     return bool(b.get("granted")) or (b.get("owner_quiet") or 0) <= 0 or owner_quiet_left(b, t) <= 0
 
 
+def processing_count(o):
+    """Requests being processed on the GPU model (llama-server slots), 0 if unknown or silent."""
+    if not o or not o.get("model") or o.get("state") != "ready":
+        return 0
+    try:
+        slots = http_json(o["proxy"].rstrip("/") + "/slots", 5)
+    except (OSError, ValueError, KeyError):
+        return 0
+    return sum(bool(s.get("is_processing")) for s in slots) if isinstance(slots, list) else 0
+
+
 def owner_used(o, bx, foreign):
     """The owner is using the card (locally served model, a program outside any reservation, his own reservation) or
-    just asked for it. Routine jobs (usage lock held by a routines task) and routine reservations do not count."""
+    just asked for it. Routine jobs (usage lock held by a routines task) and routine reservations do not count; a
+    request more than the routine jobs' own (several slots busy at once) is the owner's."""
     us = usages()
-    if in_flight(o) and not us:
+    if in_flight(o) and (not us or processing_count(o) > len(us)):
         return True
     if any(not is_routine_pid(p) for p in us):
         return True
@@ -1610,6 +1622,8 @@ def boot_report():
 
 def cmd_daemon(a):
     import threading
+    if not os.path.exists(os.path.join(rundir(), FILES["owner"])):
+        stamp(FILES["owner"])             # after a reboot, no routine reservation jumps ahead blindly
     threading.Thread(target=watchdog, daemon=True).start()
     threading.Thread(target=boot_report, daemon=True).start()
     wake = {"v": False}
