@@ -13,3 +13,15 @@ models:
     cmd: >-
       /path/to/local-inference/egpu launch long --
       llama-server --model /models/long.gguf --host 127.0.0.1 --port ${PORT} -dev CUDA0
+  # An image-capable NInfer server: --vision turns image input on, the residency and media cache options
+  # keep the vision tower off the main VRAM footprint, and `capabilities` lets clients and the page see it.
+  vision-model:
+    name: "Vision model (NInfer, RTX + CPU): reads images"
+    capabilities:
+      in: [text, image]
+      out: [text]
+      tools: true
+    cmd: >-
+      /path/to/local-inference/egpu launch long --
+      ninfer-serve /models/vision.ninfer --host 127.0.0.1 --port ${PORT}
+      --vision --vision-residency overlay --media-cache-mib 256

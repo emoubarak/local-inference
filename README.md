@@ -36,7 +36,8 @@ else that needs VRAM or RAM on a single Linux machine:
 
 Linux with systemd user services, Python 3.11 or later (standard library only), an NVIDIA GPU with `nvidia-smi`,
 llama-swap, and llama.cpp servers (or another server that answers llama.cpp's `/slots`). PyYAML is optional: the page
-uses it to read context sizes and image support from the llama-swap config, and `page/perf_bench.py` needs it.
+uses it to read context sizes and image support (`--mmproj`, NInfer `--vision`, or a JSON config) from the llama-swap
+config, and `page/perf_bench.py` needs it.
 
 ## Install
 
@@ -50,7 +51,9 @@ egpu install --enable      # systemd user units: the arbiter and the page (your 
 egpu doctor
 ```
 
-Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples/llama-swap.yaml)).
+Wrap each GPU model of llama-swap with `egpu launch SLOT --` ([example](examples/llama-swap.yaml), which also
+shows an NInfer image model with `--vision --vision-residency overlay --media-cache-mib 256` and
+`capabilities.in: [text, image]`).
 
 ## Use
 
