@@ -69,3 +69,19 @@ diagramme. Captures avant : `/tmp/li_before/{light,dark,menu,hw,node,bench,mobme
 - Clavier : picker thème ouvert par Entrée, flèche + Entrée choisissent (thème `light` enregistré), Échap ferme et
   rend le focus ; picker de conteneur de logs (options `comfy_web`, `comfy_worker (stopped)`) ; menu `⋯` en
   feuille basse sur mobile avec bouton Close ; erreurs réseau : bandeau + Retry (page) et Retry (logs).
+
+## Open Canvas calm chrome review (2026-12-29)
+
+Checklist from `emoubarak/browsie@1e55564` and `@28cecc1`, decided per view of `page/index.html` and `page/ai.css`:
+
+| View | Decision | What was done / why |
+| --- | --- | --- |
+| Page header and tools | Partial | The page header was already borderless and the tools are a ghost Benchmarks button plus the quiet theme picker, so no composer change applies here. List-row hairlines stay to separate flat service and model rows. |
+| Service rows (status and actions) | Apply | The boxed `.state` chips (`background` / `padding` / `border-radius`) became inline state text beside the single leading `.dot`; busy dots get a short opacity pulse and no heavy working card. Menu header bottom border and label top border removed; spacing separates them. |
+| Server-unreachable notice | Apply | `.banner` is no longer a tinted full-width box: one inline danger dot, concise text and a ghost Retry button. |
+| Hardware diagram and model status | Partial | `.alert` banners (arbiter off, live view unavailable, unreadable data) lost their tinted box and duplicate warning glyph: one inline dot plus text. The existing lightweight tile ring and wire animations are kept, with reduced-motion still turning them off. The diagram itself is the signature moment and keeps its surface card. |
+| Logs, hardware detail and benchmark dialogs | Partial | Removed the `dialog header` bottom border, the `.tabs` bottom divider and the leftover top-only tab radius; tabs are quiet rounded pills now. Data-table row hairlines and internal detail row separators stay because they carry structure, not chrome. |
+| Text composer / floating bottom bar | Not applicable | The page has no text composer, floating composer or bottom action bar. |
+| Touch and accessibility | Not applicable (kept as is) | Existing `@media (pointer:coarse)` 44 px rules, 16 px input rule (no text inputs on this page), focus rings, keyboard picker/dialog handling and `prefers-reduced-motion` rules are unchanged. |
+
+Verification captures: `docs/shots/desktop-light.png`, `desktop-dark.png` and `desktop-dark-bench.png` (1440 px), `mobile-light.png`, `mobile-dark.png` (390 px); `docs/page.png` and the README embed were refreshed from the new desktop light capture. `slop-check page/` reports 0 FAIL, 0 WARN.

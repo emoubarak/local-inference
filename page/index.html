@@ -118,9 +118,11 @@ button svg.i{pointer-events:none}
 .links{display:flex;gap:12px;flex-wrap:wrap;align-items:center;flex:none}
 .links a{font-weight:500;font-size:13px;min-height:32px;display:inline-flex;align-items:center;color:var(--muted);transition:color .15s ease}
 .links a:hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
-.state{display:inline-flex;align-items:center;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:500;line-height:18px;letter-spacing:0;background:var(--bg2);color:var(--muted);white-space:nowrap}
-.state.failed{background:var(--badb);color:var(--danger)}
-.state.partial,.state.activating,.state.deactivating,.state.busy,.state.reloading{background:var(--warnb);color:var(--warn)}
+.state{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:18px;letter-spacing:0;color:var(--muted);white-space:nowrap}
+.state.failed{color:var(--danger)}
+.state.partial,.state.activating,.state.deactivating,.state.busy,.state.reloading{color:var(--warn)}
+.dot.busy,.dot.activating,.dot.reloading{animation:dot-pulse 1.4s ease-in-out infinite}
+@keyframes dot-pulse{50%{opacity:.35}}
 .actions{display:flex;gap:8px;align-items:center;flex:none}
 button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 12px;border:1px solid transparent;border-radius:var(--r-s);background:var(--bg2);color:var(--text);font:500 13px/1.3 var(--font);letter-spacing:0;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,color .15s ease,transform .12s var(--ease)}
 button:active{transform:scale(.98)}
@@ -168,14 +170,14 @@ summary::-webkit-details-marker{display:none}
 .act>summary{display:inline-flex;align-items:center;justify-content:center}
 .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;background:var(--menu);border-radius:10px;padding:4px;min-width:220px;box-shadow:var(--menu-sh);color:var(--text);display:flex;flex-direction:column;gap:1px}
 .menu.up{top:auto;bottom:calc(100% + 6px)}
-.menu-head{display:grid;gap:2px;padding:8px 9px 9px;margin-bottom:4px;border-bottom:1px solid var(--line);max-width:300px}
+.menu-head{display:grid;gap:2px;padding:8px 9px 4px;margin-bottom:2px;max-width:300px}
 .menu-head b{font-size:13px;font-weight:600;overflow-wrap:anywhere}
 .menu-head .sub{line-height:1.4}
 .menu-head .unit{font-family:var(--mono);font-size:12px;color:var(--faint);overflow-wrap:anywhere}
 .menu .menu-close{display:none}
 .menu button{width:100%;justify-content:flex-start;text-align:left;background:none;border-radius:7px;padding:5px 9px;min-height:32px}
 @media (hover:hover) and (pointer:fine){.menu button:hover{background:var(--hover)}}
-.menu label{display:flex;align-items:center;gap:8px;padding:5px 9px;min-height:32px;font-size:13px;cursor:pointer;border-radius:7px;border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+.menu label{display:flex;align-items:center;gap:8px;padding:5px 9px;min-height:32px;font-size:13px;cursor:pointer;border-radius:7px;margin-top:2px}
 .menu label:hover{background:var(--hover)}
 .menu input{accent-color:var(--accent);width:16px;height:16px;margin:0;flex:none}
 .menu button.stop{color:var(--danger)}
@@ -189,15 +191,17 @@ summary::-webkit-details-marker{display:none}
 @media (hover:hover) and (pointer:fine){.fold>summary:hover{color:var(--text)}}
 .empty{margin:0;padding:16px 4px;color:var(--muted);font-size:13px;background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0}
 .empty button{margin-left:8px}
-.banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:9px 12px;border-radius:var(--r-s);background:var(--badb);color:var(--danger);font-size:13px;font-weight:500;flex-wrap:wrap}
+.banner{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 4px;color:var(--danger);font-size:13px;font-weight:500;flex-wrap:wrap}
 .banner[hidden]{display:none}
-.banner button{color:var(--text);background:var(--card);border:1px solid var(--line2)}
-.banner button:hover{background:var(--card2)}
+.banner::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.banner span{flex:1;min-width:0}
+.banner button{color:var(--muted);background:none;border-color:transparent}
+.banner button:hover{background:var(--hover);color:var(--text)}
 dialog{border:1px solid var(--line2);border-radius:var(--r-m);background:var(--card);color:var(--text);width:min(900px,calc(100vw - 32px));padding:0;box-shadow:var(--sh3)}
 dialog:focus{outline:none}
 dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(4px)}
 dialog[open]{display:flex;flex-direction:column}
-dialog header{padding:10px 12px 10px 18px;margin:0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+dialog header{padding:14px 12px 8px 18px;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dlg-head b{flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
 .dlg-head button{flex:none}
 .dlg-head .pick{flex:1 1 100%}
@@ -247,7 +251,7 @@ dialog header{padding:10px 12px 10px 18px;margin:0;border-bottom:1px solid var(-
   .menu button,.menu label{font-size:15px;min-height:48px}
   .menu .menu-close{display:flex;margin-top:4px;background:var(--bg2);justify-content:center;font-weight:500}
   dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
-  dialog header{padding:10px 10px 10px 14px}
+  dialog header{padding:14px 10px 8px 14px}
   .log-body{max-height:none;padding:12px 14px}
 }
 @keyframes sheet-in{from{transform:translateY(24px);opacity:0}}

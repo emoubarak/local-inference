@@ -112,7 +112,9 @@
 .starting .state-l,.stopping .state-l,.waiting .state-l,.reserved .state-l,.state-l.starting,.state-l.stopping,.state-l.reloading,.state-l.waiting{color:var(--warn)}
 .free{display:flex;align-items:center;gap:8px;margin:0;padding:12px 8px;font:500 13px/1.2 var(--font);color:var(--muted)}
 .free svg,.alert svg{width:16px;height:16px;flex:none}
-.alert{display:flex;align-items:center;gap:8px;margin:0 10px 6px 0;padding:8px 10px;border-radius:var(--r-s);font:500 12.5px/1.35 var(--font);color:var(--danger);background:var(--badb)}
+.alert{display:flex;align-items:center;gap:7px;margin:0 8px 4px 0;padding:6px 0;font:500 12.5px/1.35 var(--font);color:var(--danger)}
+.alert::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.alert>svg{display:none}
 #box-shared .fl,#box-cpu .fl{grid-template-columns:62px minmax(24px,40px) 46px minmax(0,1fr)}
 #box-shared .wire.out,#box-cpu .wire.out{display:none}
 #box-shared .tile,#box-cpu .tile{width:46px;height:46px;border-radius:12px}
@@ -251,8 +253,8 @@ details.auto>.gpu-body{padding-top:2px}
 .bench-btn{display:inline-flex;align-items:center;gap:7px;justify-self:start}
 .bench-btn svg{width:16px;height:16px}
 #bench{width:min(980px,calc(100vw - 32px));max-height:calc(100dvh - 48px)}
-.tabs{display:flex;gap:2px;padding:8px 14px 0;overflow-x:auto;flex:none;scrollbar-width:none;border-bottom:1px solid var(--line)}
-.tabs button{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;background:none;color:var(--muted);border-radius:7px 7px 0 0;white-space:nowrap;min-height:36px}
+.tabs{display:flex;gap:4px;padding:8px 14px 4px;overflow-x:auto;flex:none;scrollbar-width:none}
+.tabs button{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;background:none;color:var(--muted);border-radius:var(--r-s);white-space:nowrap;min-height:36px}
 .tabs button[aria-selected="true"]{background:var(--bg2);color:var(--text);font-weight:600}
 .tabs svg{width:16px;height:16px}
 #bench-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 20px 22px;display:grid;grid-auto-rows:max-content;gap:12px;align-content:start}
@@ -341,7 +343,7 @@ details.auto>.gpu-body{padding-top:2px}
   #box-cpu{margin-top:8px}
   .apps{grid-template-columns:repeat(3,minmax(0,1fr))}
   #bench{width:calc(100vw - 16px)}
-  .tabs{padding:6px 8px 0;justify-content:space-between}
+  .tabs{padding:6px 8px 4px;justify-content:space-between}
   .tabs button{min-height:44px;min-width:44px;justify-content:center;padding:8px 10px}
   .tabs button[aria-selected="false"] span{display:none}
   #bench-body{padding:4px 14px 18px}
