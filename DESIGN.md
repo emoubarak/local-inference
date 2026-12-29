@@ -1,32 +1,33 @@
 ---
 name: local-inference
 mode: operate
+design_system: "Harness Design System v2.1 — Monochrome Precision (Open Canvas)"
 colors:
-  bg-canvas: { light: "#f5f5f6", dark: "#141414" }
-  bg-surface: { light: "#ffffff", dark: "#1a1a1a" }
-  bg-recessed: { light: "#f1f1f3", dark: "#181818" }
-  bg-control: { light: "rgba(20,20,20,0.06)", dark: "rgba(255,255,255,0.07)" }
-  border-hairline: { light: "rgba(20,20,20,0.075)", dark: "rgba(255,255,255,0.065)" }
-  border-strong: { light: "rgba(20,20,20,0.13)", dark: "rgba(255,255,255,0.11)" }
-  text-primary: { light: "#1c1c1e", dark: "#f2f2f2" }
-  text-secondary: { light: "#5f5f64", dark: "#a3a3a7" }
-  text-faint: { light: "#6c6c71", dark: "#8c8c91" }
-  action-primary: { light: "#1a1a1a", dark: "#f0f0f0" }
-  action-primary-ink: { light: "#ffffff", dark: "#141414" }
-  accent: { light: "#0071e3", dark: "#2f8fff" }
-  ok: { light: "#187a42", dark: "#4cc38a" }
-  warn: { light: "#b25e09", dark: "#e8a13d" }
-  danger: { light: "#cc2f27", dark: "#ff6b63" }
+  bg-canvas: { light: "#fcfcfc", dark: "#09090b" }
+  bg-surface: { light: "#f1f1f2", dark: "#121215" }
+  bg-recessed: { light: "#f2f2f4", dark: "#0e0e11" }
+  bg-control: { light: "rgba(9,9,11,0.06)", dark: "#1b1b1f" }
+  border-hairline: { light: "rgba(9,9,11,0.08)", dark: "rgba(255,255,255,0.08)" }
+  border-strong: { light: "rgba(9,9,11,0.15)", dark: "rgba(255,255,255,0.15)" }
+  text-primary: { light: "#09090b", dark: "#fafafa" }
+  text-secondary: { light: "#52525b", dark: "#a1a1aa" }
+  text-faint: { light: "#63636e", dark: "#82828c" }
+  action-primary: { light: "#09090b", dark: "#fafafa" }
+  action-primary-ink: { light: "#fafafa", dark: "#09090b" }
+  accent: { light: "#09090b", dark: "#fafafa" }
+  ok: { light: "#15803d", dark: "#22c55e" }
+  warn: { light: "#b45309", dark: "#f59e0b" }
+  danger: { light: "#dc2626", dark: "#ef4444" }
 typography:
-  body: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif"
-  mono: "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
+  body: "'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+  mono: "'Geist Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
   weights: [400, 500, 600]
   scale: "title 26/600, section 16/600, body 14/400, row title 14/500-600, meta 12/400-500"
 spacing: [4, 8, 10, 12, 14, 16, 20, 24, 32]
 radii:
   control: "8px"
-  card: "14px"
-  modal: "16px"
+  card: "12px"
+  modal: "14px"
   chip: "6px"
 icons: "inline Lucide-style SVG · 1.6px stroke · 14/16px · currentColor"
 ---
@@ -34,17 +35,18 @@ icons: "inline Lucide-style SVG · 1.6px stroke · 14/16px · currentColor"
 # Design System: Local inference
 
 ## North Star
-A quiet instrument panel: neutral chrome and flat rows, with one rich moment, the live hardware diagram (card art, cells, fan, owner dots and wires) and the benchmark charts where color carries data.
+A quiet instrument panel on an Open Canvas: monochrome precision chrome (Geist Sans + Geist Mono, zero decorative blue) and hairline-separated flat rows, with one rich moment — the live hardware diagram (card art, cells, fan, owner dots and wires) and the benchmark charts where color carries data.
 
 ## Chrome vs Moments
-- **Chrome (95 %)**: one neutral ramp per theme (light canvas `#f5f5f6`, surface `#ffffff`; dark canvas `#141414`, surface `#1a1a1a`), hairline borders 6.5–13 % opacity, zero shadow on dark, primary action solid neutral (light: black/white, dark: light/black).
+- **Chrome (95 %)**: Harness Design System v2.1 monochrome ramp (light canvas `#fcfcfc`, surface `#f1f1f2`; dark canvas `#09090b`, surface `#121215`, control `#1b1b1f`), hairline borders 8–15 % opacity, zero shadow on dark, primary action solid monochrome (`#09090b`/`#fafafa` in light, `#fafafa`/`#09090b` in dark), zero decorative blue on chrome or links.
+- **Open Canvas**: flat service lists and folded accordions sit directly on `--bg` separated by 1 px hairlines; `--card` surface is reserved for the hardware diagram, benchmark charts, dialogs, popovers, and toast.
 - **Moment signature**: the hardware diagram (board art, lit cells, fan, colored owner bubbles and wires) and benchmark bars; library category colors live only on a small dot on the category icon.
 
 ## Token Intent (when to use / never)
 - `action-primary`: one solid neutral action per view or row (Start, Load, Save). Secondary and ghost actions stay quiet.
-- `accent`: links, focus ring, picker highlight, active tab underline. Never as a card wash.
+- `accent`: monochrome focus ring and picker selection dot (zero decorative blue). Links (`Open`, `API`) use muted ink transitioning to primary ink on hover.
 - `ok` / `warn` / `danger`: real live state only (running, starting/failed, stopped error), as a dot, text or quiet chip. Never decorative.
-- `mono`: model ids, systemd units, commands, logs. Never on labels or titles.
+- `mono` (`Geist Mono`, `tabular-nums`): counts, percentages, durations, timestamps, model ids, systemd units, commands, benchmark tables, logs. Never on prose labels or titles.
 - `--w-*` / `--pcb` / `--s*`: diagram owners and equipment, chart series. Only inside the diagram or benchmark charts.
 
 ## Controls & Components

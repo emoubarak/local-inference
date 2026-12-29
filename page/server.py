@@ -685,6 +685,10 @@ def page():
 def static_files():
     out = {p: (os.path.join(DIR, "favicon.svg"), "image/svg+xml") for p in ("/favicon.svg", "/favicon.ico")}
     out["/manifest.webmanifest"] = (os.path.join(DIR, "manifest.webmanifest"), "application/manifest+json")
+    for name in ("Geist.woff2", "GeistMono.woff2"):
+        fp = os.path.join(DIR, "fonts", name)
+        if os.path.isfile(fp):
+            out["/fonts/" + name] = (fp, "font/woff2")
     icons = path(CFG.get("icons_dir"))
     for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png") if icons else ():
         out["/icons/" + name] = (os.path.join(icons, name), "image/png")

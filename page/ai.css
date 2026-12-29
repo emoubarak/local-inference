@@ -1,8 +1,8 @@
 :root{
-  --w-auto:#0071e3;--w-claude:#c2562f;--w-agy:#3f7bf6;--w-hand:#8a3fc7;--w-client:#0b8593;--w-service:#6e6e73;--w-lease:#8a3fc7;
+  --w-auto:#2563eb;--w-claude:#c2562f;--w-agy:#3f7bf6;--w-hand:#8a3fc7;--w-client:#0b8593;--w-service:#6e6e73;--w-lease:#8a3fc7;
   --pcb:#e7e7ec;--pcb-l:#d3d3da;--pcb-d:#c3c3cc;--gold:#d9b45b;--cell:#cfcfd7;
   --s1:#257de0;--s2:#d95e1c;--s3:#0a8f74;
-  --cat-chat:#0071e3;--cat-small:#6b4fc4;--cat-decision:#b25e09;--cat-embed:#4f5bd5;--cat-image:#187a42;--cat-video:#c8325a;--cat-face:#b25e09;--cat-voice:#0b8593;--cat-sound:#a8358f;--cat-imgtool:#5f7f1c;
+  --cat-chat:#2563eb;--cat-small:#6b4fc4;--cat-decision:#b25e09;--cat-embed:#4f5bd5;--cat-image:#187a42;--cat-video:#c8325a;--cat-face:#b25e09;--cat-voice:#0b8593;--cat-sound:#a8358f;--cat-imgtool:#5f7f1c;
 }
 :root[data-theme="dark"]{
   --w-auto:#4aa8ff;--w-claude:#f0916c;--w-agy:#6ca6ff;--w-hand:#cf9bf5;--w-client:#57c7d4;--w-service:#a5a5ac;--w-lease:#cf9bf5;
@@ -51,9 +51,9 @@
 .cell.blue{fill:var(--accent)}
 .art-t{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .hw-title{font:600 15px/1.2 var(--font);letter-spacing:-.005em}
-.hw-pct{font:600 24px/1 var(--font-d);letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+.hw-pct{font:600 24px/1 var(--mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .hw-unit{font-size:13px;color:var(--muted);margin-left:-5px}
-.hw-sub,.sts{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.hw-sub,.sts{display:flex;flex-wrap:wrap;gap:3px 12px;font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .hw-sub{justify-content:center}
 .st{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .st svg{width:14px;height:14px;opacity:.85}
@@ -127,10 +127,10 @@
 .lib-g{--g:var(--cat-chat)}
 .lib-g.chat{--g:var(--cat-chat)}.lib-g.small{--g:var(--cat-small)}.lib-g.decision{--g:var(--cat-decision)}.lib-g.embed{--g:var(--cat-embed)}.lib-g.image{--g:var(--cat-image)}.lib-g.video{--g:var(--cat-video)}.lib-g.face{--g:var(--cat-face)}.lib-g.voice{--g:var(--cat-voice)}.lib-g.sound{--g:var(--cat-sound)}.lib-g.imgtool{--g:var(--cat-imgtool)}
 .lib-g+.lib-g{border-top:1px solid var(--line)}
-.lib-g>summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-height:46px;padding:10px 14px;background:none;border-radius:0;font:500 14px/1.25 var(--font);color:var(--text);cursor:pointer}
+.lib-g>summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-height:46px;padding:10px 4px;background:none;border-radius:0;font:500 14px/1.25 var(--font);color:var(--text);cursor:pointer}
 @media (hover:hover) and (pointer:fine){.lib-g>summary:hover{background:var(--hover)}}
 .lib-g>summary b{font-weight:600}
-.lib-g>summary .n{font-size:12.5px;color:var(--muted)}
+.lib-g>summary .n{font-family:var(--mono);font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .lib-g>summary .on{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .lib-g>summary .cat-dot{width:6px;height:6px;border-radius:50%;background:var(--g);flex:none}
 .lib-g>summary>svg.i:not(.chev){color:var(--muted)}
@@ -192,7 +192,7 @@ details.auto>.gpu-body{padding-top:2px}
 .pfs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .pf{display:grid;grid-template-columns:auto auto;justify-content:center;align-items:baseline;justify-items:center;gap:2px 3px;padding:10px 4px;border-radius:var(--r-s);background:var(--zone);min-width:0}
 .pf svg{grid-column:1/-1;width:16px;height:16px;color:var(--muted)}
-.pf b{font:600 16px/1.1 var(--font-d);font-variant-numeric:tabular-nums}
+.pf b{font:600 16px/1.1 var(--mono);font-variant-numeric:tabular-nums}
 .pf span{font-size:12px;color:var(--muted)}
 .pf em{grid-column:1/-1;font:500 12px/1.2 var(--font);font-style:normal;color:var(--muted)}
 .pf span:empty{display:none}
@@ -277,7 +277,7 @@ details.auto>.gpu-body{padding-top:2px}
 .bar{display:grid;grid-template-columns:106px minmax(0,1fr) 92px;align-items:center;gap:10px;font-size:12.5px}
 .bar-c.wide .bar{grid-template-columns:220px minmax(0,1fr) 40px}
 .bn{color:var(--muted);overflow-wrap:anywhere}
-.bv{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.bv{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .bar.best .bv{font-weight:600}
 .bar.best .bn{color:var(--text);font-weight:600}
 .bt{height:10px;display:block}
@@ -294,7 +294,7 @@ details.auto>.gpu-body{padding-top:2px}
 .gen-c>div{display:grid;gap:4px;min-width:0;align-content:start}
 .gen-c>div>b{font-weight:600;font-size:14px;overflow-wrap:anywhere}
 .gs{font-size:12.5px;color:var(--muted)}
-.gs b{font:600 18px/1.2 var(--font-d);letter-spacing:-.01em;color:var(--text)}
+.gs b{font:600 18px/1.2 var(--mono);letter-spacing:-.01em;color:var(--text);font-variant-numeric:tabular-nums}
 .gen-c summary{display:inline-flex;align-items:center;gap:5px;padding:4px 0;background:none;font-size:12.5px;font-weight:500;color:var(--muted);min-height:28px}
 .gen-c summary svg{width:14px;height:14px}
 .gen-c details p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
@@ -302,11 +302,11 @@ details.auto>.gpu-body{padding-top:2px}
 .log svg{width:17px;height:17px;color:var(--muted)}
 .log .ok svg{color:var(--ok)}
 .log .bad svg{color:var(--danger)}
-.log time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12.5px}
+.log time{font-family:var(--mono);color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
 .log b{font-weight:600;display:block}
 .log span{color:var(--muted);font-size:12.5px}
 .perf-scroll{overflow-x:auto;margin:2px 0 6px}
-.perf-t{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+.perf-t{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums}
 .perf-t th,.perf-t td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .perf-t thead th{font-weight:600;color:var(--muted)}
 .perf-t tbody th{font-weight:500}
