@@ -604,6 +604,14 @@ class OwnerQuiet(Base):
         self.fds.append(fd)
         return fd
 
+    def routine_mark(self, pid=None, ts=None, name=None):
+        d = os.path.join(self.e.rundir(), "routine-requests")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name or str(pid or os.getpid()))
+        with open(path, "w") as fh:
+            fh.write(f"{self.t[0] if ts is None else ts} {pid or os.getpid()}\n")
+        return path
+
     def test_waits_for_the_owner_without_taking_the_card(self):
         self.steps()                                   # LONG stays loaded
         self.owner_used_for(10)
@@ -653,6 +661,7 @@ class OwnerQuiet(Base):
         id_, fd, b = self.routine_lease()
         self.e.is_routine_pid = lambda pid: True
         self.hold_usage()
+        self.routine_mark()
         self.swap.busy = True
         self.steps(10)
         self.assertEqual(self.e.read_float(self.e.FILES["owner"]), owner)
@@ -661,6 +670,33 @@ class OwnerQuiet(Base):
         self.assertIsNone(self.swap.loaded)
         self.assertTrue(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
         self.give_back(id_, fd)
+
+    def test_owner_request_between_ticket_calls_is_the_owner(self):
+        """A ticket holds usage.lock during its tool phase (no marked pi request); an isolated budget request is the
+        owner's."""
+        self.steps()
+        self.owner_used_for(10)
+        owner = self.e.read_float(self.e.FILES["owner"])
+        self.e.is_routine_pid = lambda pid: True
+        self.hold_usage()
+        self.swap.busy = True
+        self.steps(2)
+        self.assertGreater(self.e.read_float(self.e.FILES["owner"]), owner)
+        self.advance_clock(10)
+        self.routine_mark()
+        owner = self.e.read_float(self.e.FILES["owner"])
+        self.steps(2)
+        self.assertEqual(self.e.read_float(self.e.FILES["owner"]), owner)
+
+    def test_dead_or_stale_routine_mark_is_ignored(self):
+        self.steps()
+        self.e.is_routine_pid = lambda pid: True
+        self.hold_usage()
+        self.routine_mark(pid=999999, name="999999")
+        self.routine_mark(ts=self.t[0] - 5 * 3600, name=str(os.getpid()))
+        self.assertEqual(self.e.active_routine_requests(), 0)
+        self.routine_mark(ts=self.t[0] - 5 * 3600, pid=999999, name="999998")
+        self.assertEqual(self.e.active_routine_requests(), 0)
 
     def test_manual_usage_is_the_owner(self):
         self.steps()
@@ -677,6 +713,7 @@ class OwnerQuiet(Base):
         owner = self.e.read_float(self.e.FILES["owner"])
         self.e.is_routine_pid = lambda pid: True
         self.hold_usage()
+        self.routine_mark()
         self.swap.busy, self.swap.busy_slots = True, 2
         self.steps(2)
         self.assertGreater(self.e.read_float(self.e.FILES["owner"]), owner)

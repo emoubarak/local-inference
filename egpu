@@ -745,6 +745,28 @@ def is_routine_pid(pid):
     return False
 
 
+def active_routine_requests(t=None):
+    """llama-swap requests currently in flight for a routines pi client: its extension leaves one file per live pid
+    in routine-requests (a pi process outside a routines task leaves none)."""
+    d = os.path.join(rundir(), "routine-requests")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return 0
+    t = now() if t is None else t
+    n = 0
+    for name in names:
+        if not name.isdigit() or not os.path.exists(f"/proc/{name}"):
+            continue
+        try:
+            ts = float(open(os.path.join(d, name)).read().split()[0])
+        except (OSError, ValueError, IndexError):
+            ts = t
+        if -3600 <= t - ts < 4 * 3600:
+            n += 1
+    return n
+
+
 def pid_in_leases(pid, bx):
     """The process runs under one of the live reservations (its systemd scope or below its holder)."""
     if not bx or pid <= 0:
@@ -797,11 +819,16 @@ def processing_count(o):
 
 def owner_used(o, bx, foreign):
     """The owner is using the card (locally served model, a program outside any reservation, his own reservation) or
-    just asked for it. Routine jobs (usage lock held by a routines task) and routine reservations do not count; a
-    request more than the routine jobs' own (several slots busy at once) is the owner's."""
+    just asked for it. Routine jobs (usage lock held by a routines task) and routine reservations do not count: a
+    llama-swap request is theirs only when a routines pi request is marked for it; any request beyond those marks
+    (another client, a second slot busy) is the owner's."""
     us = usages()
-    if in_flight(o) and (not us or processing_count(o) > len(us)):
-        return True
+    if in_flight(o):
+        if not us or any(not is_routine_pid(p) for p in us):
+            return True
+        active = active_routine_requests()
+        if active <= 0 or processing_count(o) > active:
+            return True
     if any(not is_routine_pid(p) for p in us):
         return True
     if any(not pid_in_leases(pid, bx) for pid, _name in foreign or []):

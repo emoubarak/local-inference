@@ -47,9 +47,11 @@ the GPU alone for `owner_quiet_s` (30 min by default) before taking the card, an
 new loads are allowed. If the owner uses the GPU again (a local model request, a program outside reservations, or his
 own reservation), the countdown starts over. Routine jobs holding `usage.lock` (tickets and other background tasks)
 and other routine reservations do not count as the owner: a routine reservation still preempts them after `preempt_s`
-and takes its turn in FIFO order among routines. An owner reservation (`owner_quiet` 0) always goes before routine
-reservations. `--owner-quiet SECONDS` sets the delay on `run`/`take` (0 disables it); without a routines task nothing
-changes.
+and takes its turn in FIFO order among routines. A routine's llama-swap request is recognised by the per-pid marker
+left by `plugins/pi/routine-request.ts` while a routines task's pi process waits for the model; a request without
+marker (or beyond the marked ones, e.g. a second busy slot) is the owner's, even while a ticket holds `usage.lock`.
+An owner reservation (`owner_quiet` 0) always goes before routine reservations. `--owner-quiet SECONDS` sets the delay
+on `run`/`take` (0 disables it); without a routines task nothing changes.
 
 ## Measurements
 
