@@ -38,6 +38,12 @@ critical_gb = 0.7                # kill the model even mid-request
 pressure_s = 15
 lease_quiet_s = 60
 preempt_s = 120
+owner_quiet_s = 1800             # routine reservations wait this long without owner use before taking the GPU
+routine_wait_s = 43200           # longest wait (12 h) of a routine reservation
+
+# [routine]
+# env = ["ROUTINES_TASK", "ROUTINES_TACHE"]   # env vars marking a process of a background routines task
+# unit_regex = "/ia-[^/]+\\.service$"         # ... and its systemd unit cgroup, when it runs in one
 
 # [kill]
 # patterns = ["^llama-server .*main-model"]   # default: what llama-swap started on the card

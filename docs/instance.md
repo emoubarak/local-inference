@@ -15,7 +15,8 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 | `[gpu]` | `nvidia_smi`, `name_match`, `cuda_marker`, `other_device_marker`, `boot_wait_s` |
 | `[slots.NAME]` | `model`, `label`, `min_ram_gb`, `resume_ram_gb`, `pressure_gb`, `psi_grace_s`, `heavy`, `keep_free_gb`, `reclaim_on_demand`, `count_gpu_active` |
 | `[aliases]` | old or short slot name = slot name |
-| `[thresholds]` | `critical_gb`, `psi_full_pct`, `psi_ceiling_gb`, `pressure_s`, `reclaim_max_gb`, `reclaim_every_s`, `lease_quiet_s`, `preempt_s`, `rest_s`, `gone_grace_s`, `step_s` |
+| `[thresholds]` | `critical_gb`, `psi_full_pct`, `psi_ceiling_gb`, `pressure_s`, `reclaim_max_gb`, `reclaim_every_s`, `lease_quiet_s`, `preempt_s`, `owner_quiet_s`, `routine_wait_s`, `rest_s`, `gone_grace_s`, `step_s` |
+| `[routine]` | `env` (variables naming a routines task in a process environment), `unit_regex` (its systemd unit in the cgroup) |
 | `[reclaim]` | `exclude`: regex of cgroups never swapped out |
 | `[kill]` | `patterns`: regexes of model processes to kill at the RAM floor, matched on "argv0 basename + arguments". Default: what llama-swap started on the card |
 | `[sessions]` | `process_names`: parent processes that own a reservation (`release` without id), and where the agent guard stops climbing. Empty by default: name your agent programs |
@@ -36,6 +37,19 @@ The engine holds no machine-specific values. An instance is a config file (`~/.c
 
 Most values also have an environment override (`EGPU_SWAP`, `EGPU_RUN`, `EGPU_MEMINFO`, `EGPU_NVSMI`, ...); see the
 top of `egpu`.
+
+## Routine reservations (owner quiet)
+
+A reservation made inside a routines task (`ROUTINES_TASK` in its environment, or a cgroup matching
+`[routine] unit_regex`) is a background reservation: it waits until the owner (the human using the machine) has left
+the GPU alone for `owner_quiet_s` (30 min by default) before taking the card, and by default waits up to
+`routine_wait_s` (12 h). While it waits for that quiet, the card stays the owner's: the local model keeps serving and
+new loads are allowed. If the owner uses the GPU again (a local model request, a program outside reservations, or his
+own reservation), the countdown starts over. Routine jobs holding `usage.lock` (tickets and other background tasks)
+and other routine reservations do not count as the owner: a routine reservation still preempts them after `preempt_s`
+and takes its turn in FIFO order among routines. An owner reservation (`owner_quiet` 0) always goes before routine
+reservations. `--owner-quiet SECONDS` sets the delay on `run`/`take` (0 disables it); without a routines task nothing
+changes.
 
 ## Measurements
 

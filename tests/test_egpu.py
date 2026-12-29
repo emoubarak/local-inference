@@ -574,6 +574,138 @@ class Leases(Base):
         self.lease("ram")
         self.assertFalse(self.e.available()[0])
 
+
+class OwnerQuiet(Base):
+    """A routine reservation waits until the owner has left the GPU alone (30 min), without taking the card from him
+    while it waits; routine jobs (tickets) and routine reservations do not count as the owner."""
+
+    def setUp(self):
+        super().setUp()
+        self.swap.loaded = LONG
+        saved = {k: os.environ.pop(k, None) for k in ("ROUTINES_TASK", "ROUTINES_TACHE")}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+
+    def routine_lease(self, owner_quiet=1800, reason="video"):
+        id_, fd, b = self.e.open_lease("gpu", reason, 60, None, True, owner_quiet)
+        self.fds.append(fd)
+        return id_, fd, b
+
+    def owner_used_for(self, seconds):
+        self.swap.busy = True
+        self.steps(max(1, int(seconds // 5)))
+        self.swap.busy = False
+
+    def hold_usage(self):
+        import fcntl
+        fd = os.open(os.path.join(self.e.rundir(), "usage.lock"), os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        self.fds.append(fd)
+        return fd
+
+    def test_waits_for_the_owner_without_taking_the_card(self):
+        self.steps()                                   # LONG stays loaded
+        self.owner_used_for(10)
+        id_, fd, b = self.routine_lease()
+        self.steps()
+        r = self.e.reconcile()
+        self.assertEqual(r["wanted"], self.e.NAMES[LONG])  # the owner keeps the card while the routine waits
+        self.assertEqual(self.swap.loaded, LONG)
+        self.assertEqual(self.e.cmd_guard(type("A", (), {"slot": MAIN})()), 0)
+        self.assertTrue(self.e.available()[0])         # the owner's tools keep the card
+        self.e.is_routine_pid = lambda pid: True
+        self.assertFalse(self.e.available()[0])        # routine clients (tickets) yield
+        self.e.is_routine_pid = lambda pid: False
+        self.assertFalse(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.advance_clock(28 * 60)
+        self.steps(2)
+        self.assertEqual(self.swap.loaded, LONG)
+        self.assertFalse(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.advance_clock(3 * 60)
+        self.steps(2)
+        self.assertIsNone(self.swap.loaded)
+        self.assertTrue(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.give_back(id_, fd)
+
+    def test_owner_coming_back_restarts_the_wait(self):
+        self.steps()
+        self.owner_used_for(10)
+        id_, fd, b = self.routine_lease()
+        self.advance_clock(20 * 60)
+        self.steps()
+        self.assertEqual(self.swap.loaded, LONG)
+        self.owner_used_for(10)                        # Mehdi works again
+        self.advance_clock(25 * 60)
+        self.steps(2)
+        self.assertEqual(self.swap.loaded, LONG)       # only 25 min since his last use
+        self.assertFalse(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.advance_clock(7 * 60)
+        self.steps(2)
+        self.assertIsNone(self.swap.loaded)
+        self.assertTrue(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.give_back(id_, fd)
+
+    def test_routine_jobs_are_not_the_owner(self):
+        self.steps()
+        self.owner_used_for(10)
+        owner = self.e.read_float(self.e.FILES["owner"])
+        id_, fd, b = self.routine_lease()
+        self.e.is_routine_pid = lambda pid: True
+        self.hold_usage()
+        self.swap.busy = True
+        self.steps(10)
+        self.assertEqual(self.e.read_float(self.e.FILES["owner"]), owner)
+        self.advance_clock(31 * 60)
+        self.steps(60)                                 # eligible: the routine preempts the background job
+        self.assertIsNone(self.swap.loaded)
+        self.assertTrue(self.e.can_grant(b, self.e.observe(), [], self.e.leases()))
+        self.give_back(id_, fd)
+
+    def test_manual_usage_is_the_owner(self):
+        self.steps()
+        self.owner_used_for(10)
+        owner = self.e.read_float(self.e.FILES["owner"])
+        self.e.is_routine_pid = lambda pid: False
+        self.hold_usage()
+        self.steps(3)
+        self.assertGreater(self.e.read_float(self.e.FILES["owner"]), owner)
+
+    def test_a_routine_reservation_is_not_the_owner(self):
+        self.steps()
+        open(os.path.join(self.e.rundir(), self.e.FILES["owner"]), "w").write(str(self.t[0] - 100))
+        before = self.e.read_float(self.e.FILES["owner"])
+        id_, fd, b = self.routine_lease()
+        b["granted"] = True
+        self.e.write_json(os.path.join(self.e.rundir("leases"), f"{id_}.json"), b)
+        self.steps(10)
+        self.assertEqual(self.e.read_float(self.e.FILES["owner"]), before)
+        self.assertFalse(self.e.owner_used(self.e.observe(), self.e.leases(), []))
+        self.give_back(id_, fd)
+
+    def test_the_owner_reservation_goes_first_and_restamps(self):
+        self.swap.loaded = None
+        open(os.path.join(self.e.rundir(), self.e.FILES["owner"]), "w").write(str(self.t[0] - 2000))
+        rid, rfd, rb = self.routine_lease()
+        self.advance_clock(1)
+        oid, ofd, ob = self.e.open_lease("gpu", "render by hand", 60, None, True, 0)
+        self.fds.append(ofd)
+        o, bx = self.e.observe(), self.e.leases()
+        self.assertTrue(self.e.can_grant(ob, o, [], bx))
+        self.assertFalse(self.e.can_grant(rb, o, [], bx))
+        self.steps(2)
+        self.assertGreater(self.e.read_float(self.e.FILES["owner"]), self.t[0] - 2000)
+        self.give_back(oid, ofd)
+        self.give_back(rid, rfd)
+
+    def test_launch_policy_routine_and_manual(self):
+        a = type("A", (), {"wait": None, "owner_quiet": None})()
+        self.assertEqual(self.e.launch_policy(a), (0, 7200))
+        os.environ["ROUTINES_TASK"] = "bouffon-video-nuit"
+        self.addCleanup(lambda: os.environ.pop("ROUTINES_TASK", None))
+        self.assertEqual(self.e.launch_policy(a), (1800, 43200))
+        b = type("B", (), {"wait": 60, "owner_quiet": 0})()
+        self.assertEqual(self.e.launch_policy(b), (0, 60))
+
 class Guard(Base):
     def g(self, m):
         return self.e.cmd_guard(type("A", (), {"slot": m})())

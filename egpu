@@ -142,6 +142,8 @@ RECLAIM_MAX = num("EGPU_RECLAIM_MAX", "reclaim_max_gb", 8)     # swap out idle s
 RECLAIM_EVERY = num("EGPU_RECLAIM_EVERY", "reclaim_every_s", 600)
 LEASE_QUIET = num("EGPU_LEASE_QUIET", "lease_quiet_s", 60)     # idle time before emptying the GPU for a reservation
 PREEMPT_S = num("EGPU_PREEMPT_S", "preempt_s", 120)            # a reservation or foreign program goes before jobs after
+OWNER_QUIET = num("EGPU_OWNER_QUIET", "owner_quiet_s", 1800)   # owner idle time before a routine reservation takes the GPU
+ROUTINE_WAIT = num("EGPU_ROUTINE_WAIT", "routine_wait_s", 43200)  # longest wait of a routine reservation (12 h)
 REST_S = num("EGPU_REST_S", "rest_s", 600)                     # slot not reloaded after pressure (doubles, 2 h max)
 GONE_GRACE = num("EGPU_GONE_GRACE", "gone_grace_s", 120)       # no reload right after a model vanished
 STEP_S = num("EGPU_STEP_S", "step_s", 5)
@@ -150,6 +152,10 @@ CGROUP = setting("EGPU_CGROUP", "paths", "cgroup", "") or \
 RECLAIM_EXCLUDE = re.compile(section("reclaim").get("exclude", r"llama-swap|egpu|llama-server"), re.I)
 KILL_PATTERNS = [re.compile(p) for p in section("kill").get("patterns", [])]
 SESSION_NAMES = tuple(section("sessions").get("process_names", []))
+# reservations launched by a routines task (or similar background launcher): the environment names the task, or the
+# cgroup is a unit of the launcher. They wait for the owner (Mehdi) to leave the card alone for owner_quiet_s.
+ROUTINE_ENV = tuple(section("routine").get("env", ["ROUTINES_TASK", "ROUTINES_TACHE"]))
+ROUTINE_UNITS = re.compile(section("routine").get("unit_regex", "")) if section("routine").get("unit_regex") else None
 # agents that may not switch models: (substring of the command line, exact process name, name)
 AGENTS = [(a.get("match"), a.get("comm"), a["name"]) for a in CONF.get("guarded_agents", [])]
 
@@ -490,7 +496,7 @@ def foreign_programs():
 # and readers survive a switch to this file.
 COMPAT = section("compat")
 FILES = {"state": "state.json", "pin": "pin.json", "leases": "leases", "busy": "busy", "floor": "floor",
-         "refused": "refused.json", "request": "request.json", **COMPAT.get("files", {})}
+         "refused": "refused.json", "request": "request.json", "owner": "owner", **COMPAT.get("files", {})}
 
 
 def renamed(value, keys, values, keep=False):
@@ -720,6 +726,86 @@ def mark_busy():
     stamp(FILES["busy"])
 
 
+def is_routine_pid(pid):
+    """A background process of the routines runner: its environment names the task, or it lives in a routine unit."""
+    if pid <= 0:
+        return False
+    try:
+        env = open(f"/proc/{pid}/environ", "rb").read()
+        if any(k.encode() + b"=" in env for k in ROUTINE_ENV):
+            return True
+    except OSError:
+        pass
+    if ROUTINE_UNITS is not None:
+        try:
+            if ROUTINE_UNITS.search(open(f"/proc/{pid}/cgroup").read()):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def pid_in_leases(pid, bx):
+    """The process runs under one of the live reservations (its systemd scope or below its holder)."""
+    if not bx or pid <= 0:
+        return False
+    ids = [b["id"] for b in bx if b.get("id")]
+    if ids:
+        try:
+            cg = open(f"/proc/{pid}/cgroup").read()
+            if any(f"egpu-{i}.scope" in cg for i in ids):
+                return True
+        except OSError:
+            pass
+    table = None
+    for b in bx:
+        holder = b.get("holder")
+        if not holder:
+            continue
+        if pid == holder:
+            return True
+        if table is None:
+            table = proc_table()
+        if pid in descendants([holder], table):
+            return True
+    return False
+
+
+def owner_quiet_left(b, t=None):
+    """Seconds the owner (Mehdi) still has to leave the GPU alone before this reservation may take it (0: now)."""
+    q = b.get("owner_quiet") or 0
+    if q <= 0:
+        return 0
+    return max(0, q - ((now() if t is None else t) - read_float(FILES["owner"])))
+
+
+def claims_card(b, t=None):
+    """A gpu reservation that is allowed to ask for the card now: granted, owner's own, or past the owner's quiet."""
+    return bool(b.get("granted")) or (b.get("owner_quiet") or 0) <= 0 or owner_quiet_left(b, t) <= 0
+
+
+def owner_used(o, bx, foreign):
+    """The owner is using the card (locally served model, a program outside any reservation, his own reservation) or
+    just asked for it. Routine jobs (usage lock held by a routines task) and routine reservations do not count."""
+    us = usages()
+    if in_flight(o) and not us:
+        return True
+    if any(not is_routine_pid(p) for p in us):
+        return True
+    if any(not pid_in_leases(pid, bx) for pid, _name in foreign or []):
+        return True
+    return any(b["type"] == "gpu" and (b.get("owner_quiet") or 0) <= 0 for b in bx)
+
+
+def launch_policy(a):
+    """(owner quiet, longest wait) of a reservation: explicit options win. A reservation made inside a routines task
+    waits for the owner's quiet period and for a long time by default."""
+    routine = any(os.environ.get(k) for k in ROUTINE_ENV)
+    owner_quiet = a.owner_quiet if getattr(a, "owner_quiet", None) is not None else (OWNER_QUIET if routine else 0)
+    wait = a.wait if getattr(a, "wait", None) is not None else (ROUTINE_WAIT if routine else 7200)
+    return owner_quiet, wait
+
+
 # ---- wanted state and convergence --------------------------------------------------------------------------------
 
 def mem_after_unload(o, mem=None):
@@ -734,7 +820,7 @@ def wanted(st, bx, foreign, o, mem_empty=None):
     granted = [b for b in bx if b["type"] == "gpu" and b.get("granted")]
     if granted:
         return None, f"GPU lent to a reservation: {granted[0].get('reason') or granted[0]['id']}"
-    gpu = [b for b in bx if b["type"] == "gpu"]
+    gpu = [b for b in bx if b["type"] == "gpu" and claims_card(b)]
     if gpu:
         return "none", f"GPU reserved: {gpu[0].get('reason') or gpu[0]['id']}"
     if foreign:
@@ -873,15 +959,19 @@ def _step(st):
         return {"swap": False, "wanted": None, "reason": "llama-swap is not responding (egpu never restarts it)",
                 "leases": bx}
     foreign = foreign_programs()
+    if owner_used(o, bx, foreign):
+        stamp(FILES["owner"])
     busy = in_flight(o) or bool(usages())
     if busy:
         mark_busy()
     quiet = t - read_float(FILES["busy"])
     # Background jobs (`usage`) do not hold the card more than PREEMPT_S against a gpu reservation or a foreign
     # program: only the request in flight is waited for. A "pin none" applies as soon as the current request ends.
+    # A routine reservation still inside its owner-quiet wait is invisible to the owner: the card stays his.
     st["foreign_since"] = (st.get("foreign_since") or t) if foreign else None
     pin = valid_pin()
-    urgent = any(b["type"] == "gpu" and not b.get("granted") and t - b["start"] >= PREEMPT_S for b in bx) or \
+    urgent = any(b["type"] == "gpu" and not b.get("granted") and claims_card(b, t) and t - b["start"] >= PREEMPT_S
+                 for b in bx) or \
         bool(foreign and t - st["foreign_since"] >= PREEMPT_S) or bool(pin and pin["slot"] == "none")
     st["urgent_since"] = (st.get("urgent_since") or t) if urgent else None
     force = bool(urgent and t - st["urgent_since"] >= PREEMPT_S)   # back-to-back requests: cut after PREEMPT_S
@@ -1086,22 +1176,30 @@ def seconds(text):
 
 
 def can_grant(b, o, foreign, bx):
-    """gpu: card empty, no foreign program, one reservation at a time in order. ram: no heavy slot loaded."""
+    """gpu: card empty, no foreign program, one reservation at a time. Owner reservations go first; a routine
+    reservation (owner_quiet > 0) also waits until the owner has left the card alone that long. ram: no heavy slot."""
     if b["type"] == "gpu":
         gpu = [x for x in bx if x["type"] == "gpu" and x["id"] != b["id"]]
-        if any(x.get("granted") for x in gpu) or any(x["start"] < b["start"] for x in gpu):
+        if any(x.get("granted") for x in gpu):
+            return False
+        if (b.get("owner_quiet") or 0) > 0:
+            if any((x.get("owner_quiet") or 0) <= 0 or x["start"] < b["start"] for x in gpu):
+                return False
+            if owner_quiet_left(b) > 0 or owner_used(o, bx, foreign):
+                return False
+        elif any((x.get("owner_quiet") or 0) <= 0 and x["start"] < b["start"] for x in gpu):
             return False
         return o is not None and o.get("model") is None and not foreign
     slot = NAMES.get((o or {}).get("model"))
     return o is not None and not (slot and SLOTS[slot]["heavy"])   # llama-swap silent: unknown, not granted
 
 
-def open_lease(type_, reason, quiet, end, with_command):
+def open_lease(type_, reason, quiet, end, with_command, owner_quiet=0):
     id_ = secrets.token_hex(4)
     fd = os.open(os.path.join(rundir(FILES["leases"]), f"{id_}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
-    b = {"id": id_, "type": type_, "reason": reason, "quiet": quiet, "start": now(), "end": end,
-         "holder": os.getpid(), "session": session_pid(), "with_command": with_command, "granted": False}
+    b = {"id": id_, "type": type_, "reason": reason, "quiet": quiet, "owner_quiet": owner_quiet, "start": now(),
+         "end": end, "holder": os.getpid(), "session": session_pid(), "with_command": with_command, "granted": False}
     write_json(os.path.join(rundir(FILES["leases"]), f"{id_}.json"), b)
     return id_, fd, b
 
@@ -1147,15 +1245,20 @@ def wait_grant(id_, b, wait):
             said = now()
             busy = in_flight(o) or usages()
             current = NAMES.get((o or {}).get("model"), (o or {}).get("model")) or "GPU"
-            log(f"waiting: {current} {'busy (request or job in progress)' if busy else 'being freed'}")
+            left = owner_quiet_left(b)
+            if left > 0:
+                log(f"waiting: owner used the GPU recently, {round(left / 60)} min left without use")
+            else:
+                log(f"waiting: {current} {'busy (request or job in progress)' if busy else 'being freed'}")
         time.sleep(2)
 
 
 def cmd_run(a):
     if not a.command:
         sys.exit("egpu run gpu|ram -- command ...")
-    id_, fd, b = open_lease(a.type, a.reason, a.quiet, None, True)
-    if not wait_grant(id_, b, a.wait):
+    owner_quiet, wait = launch_policy(a)
+    id_, fd, b = open_lease(a.type, a.reason, a.quiet, None, True, owner_quiet)
+    if not wait_grant(id_, b, wait):
         os.close(fd)
         remove_lease(id_)
         return CODE_TAKEN
@@ -1182,12 +1285,14 @@ def cmd_run(a):
 
 
 def cmd_take(a):
-    end = now() + a.duration
-    id_, fd, b = open_lease(a.type, a.reason, a.quiet, end, False)
-    if not wait_grant(id_, b, a.wait):
+    owner_quiet, wait = launch_policy(a)
+    id_, fd, b = open_lease(a.type, a.reason, a.quiet, None, False, owner_quiet)
+    if not wait_grant(id_, b, wait):
         os.close(fd)
         remove_lease(id_)
         return CODE_TAKEN
+    b["end"] = now() + a.duration         # the duration starts when the reservation is granted
+    write_json(os.path.join(rundir(FILES["leases"]), f"{id_}.json"), b)
     sys.stdout.flush()
     r, w = os.pipe()
     if os.fork():
@@ -1205,7 +1310,7 @@ def cmd_take(a):
     os.write(w, b"1")
     os.close(w)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    while now() < end:
+    while now() < b["end"]:
         if b["session"] and not os.path.exists(f"/proc/{b['session']}"):
             break
         time.sleep(5)
@@ -1246,9 +1351,14 @@ def cmd_usage(a):
 
 def available():
     """For Python clients: (bool, reason). False during a gpu reservation, while a reservation waits its turn, when
-    another program uses the card or when it is pinned empty."""
+    another program uses the card or when it is pinned empty. A routine reservation still waiting for the owner's
+    quiet only closes routine clients (background jobs yield); the owner's own tools keep the card."""
+    caller_routine = is_routine_pid(os.getpid())
     for b in leases():
-        if b["type"] == "gpu" or not b.get("granted"):
+        if b["type"] == "gpu":
+            if claims_card(b) or caller_routine:
+                return False, f"gpu reservation ({b.get('reason') or b['id']})"
+        elif not b.get("granted"):
             return False, f"{b['type']} reservation ({b.get('reason') or b['id']})"
     foreign = foreign_programs()
     if foreign:
@@ -1289,7 +1399,7 @@ def cmd_guard(a):
     if slot == "other":
         # an undeclared model: allowed under a gpu reservation (its holder's test), never under a foreign program
         why = foreign_why if foreign else pinned_empty if p and p["slot"] == "none" else ""
-    elif any(b["type"] == "gpu" for b in bx):
+    elif any(b["type"] == "gpu" and claims_card(b) for b in bx):
         why = "GPU reserved (egpu status)"
     elif foreign:
         why = foreign_why
@@ -1397,9 +1507,11 @@ def cmd_status(a):
           f" · wanted: {d['wanted'] or '(left alone)'} ({d['reason']})")
     print(f"RAM: {d['ram_gb']} GB available · daemon: {'active' if d['daemon'] else 'STOPPED'}")
     for b in d["leases"]:
+        left = owner_quiet_left(b) if not b.get("granted") else 0
         print(f"reservation {b['id']}: {b['type']}, {b.get('reason') or 'no reason'}, "
               f"{'granted' if b.get('granted') else 'waiting'} since {hm(b['start'])}"
-              + (f", until {hm(b['end'])}" if b.get("end") else ""))
+              + (f", until {hm(b['end'])}" if b.get("end") else "")
+              + (f", owner quiet: {round(left / 60)} min left" if left > 0 else ""))
     if d["pin"]:
         print(f"pin: {d['pin']['slot']}" + (f" until {hm(d['pin']['until'])}" if d["pin"].get("until") else ""))
     for r in d["rest"].values():
@@ -1588,8 +1700,12 @@ def parser():
         p = sp.add_parser(name)
         p.add_argument("type", choices=["gpu", "ram"])
         p.add_argument("--reason", default="")
-        p.add_argument("--wait", type=seconds, default=seconds("2h"), help="longest wait (2h)")
+        p.add_argument("--wait", type=seconds, default=None,
+                       help="longest wait (2h; 12h for a reservation made by a routines task)")
         p.add_argument("--quiet", type=seconds, default=LEASE_QUIET, help="idle time before emptying the GPU")
+        p.add_argument("--owner-quiet", type=seconds, default=None,
+                       help="wait until the owner has left the GPU alone this long (routines tasks: owner_quiet_s, "
+                            "30m by default; otherwise none)")
         if name == "take":
             p.add_argument("--duration", type=seconds, default=seconds("2h"))
         else:
