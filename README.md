@@ -4,7 +4,7 @@
 
 **Arbitrate one NVIDIA GPU and host RAM between local LLMs (`llama-swap`) and every other GPU job on Linux.**
 
-[![Tests](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/local-inference/actions/workflows/tests.yml)
+[![Tests](https://github.com/mahdidaemon/local-inference/actions/workflows/tests.yml/badge.svg)](https://github.com/mahdidaemon/local-inference/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3a9bff)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3a9bff)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-30d158)
@@ -41,7 +41,7 @@ uses it to read context sizes and image support from the llama-swap config, and 
 ## Install
 
 ```sh
-git clone https://github.com/emoubarak/local-inference ~/local-inference
+git clone https://github.com/mahdidaemon/local-inference ~/local-inference
 mkdir -p ~/.local/bin
 ln -s ~/local-inference/egpu ~/.local/bin/egpu
 mkdir -p ~/.config/egpu
