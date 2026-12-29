@@ -21,6 +21,12 @@ export default function (pi: ExtensionAPI) {
   const base = process.env.EGPU_RUN || join(process.env.XDG_RUNTIME_DIR || `/run/user/${uid}`, "egpu")
   const dir = join(base, "routine-requests")
   const file = join(dir, String(process.pid))
+  const pidsDir = join(base, "pi-routine-pids")
+  const pidFile = join(pidsDir, String(process.pid))
+  try {
+    mkdirSync(pidsDir, { recursive: true })
+    writeFileSync(pidFile, `${process.pid}\n`)
+  } catch {}
   const clear = () => {
     try {
       unlinkSync(file)
@@ -40,5 +46,10 @@ export default function (pi: ExtensionAPI) {
   })
   pi.on("agent_end", () => clear())
   pi.on("session_shutdown", () => clear())
-  process.on("exit", clear)
+  process.on("exit", () => {
+    clear()
+    try {
+      unlinkSync(pidFile)
+    } catch {}
+  })
 }

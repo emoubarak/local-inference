@@ -586,6 +586,9 @@ class OwnerQuiet(Base):
         saved = {k: os.environ.pop(k, None) for k in ("ROUTINES_TASK", "ROUTINES_TACHE")}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
                                  for k, v in saved.items()])
+        # the test process may itself run in a routines unit (cgroup) or inherit ROUTINES_TASK: neutral unless a test
+        # sets it
+        self.e.is_routine_pid = lambda pid: False
 
     def routine_lease(self, owner_quiet=1800, reason="video"):
         id_, fd, b = self.e.open_lease("gpu", reason, 60, None, True, owner_quiet)
@@ -773,6 +776,9 @@ class OwnerQuiet(Base):
         self.assertEqual(self.e.launch_policy(a), (1800, 43200))
         b = type("B", (), {"wait": 60, "owner_quiet": 0})()
         self.assertEqual(self.e.launch_policy(b), (0, 60))
+        os.environ.pop("ROUTINES_TASK")
+        self.e.is_routine_pid = lambda pid: True       # e.g. in its systemd unit cgroup, no env var
+        self.assertEqual(self.e.launch_policy(a), (1800, 43200))
 
 class Guard(Base):
     def g(self, m):

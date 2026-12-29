@@ -767,6 +767,73 @@ def active_routine_requests(t=None):
     return n
 
 
+def swap_port():
+    try:
+        u = urllib.parse.urlparse(SWAP)
+        return u.port or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        return 8080
+
+
+def routine_socket_requests():
+    """Live client connections to llama-swap owned by a routine process (not a routine pi, which its extension marks
+    instead). Covers routines and tickets talking to llama-swap directly without pi."""
+    port, inodes = swap_port(), set()
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path) as fh:
+                lines = fh.readlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            f = line.split()
+            if len(f) < 10 or f[3] != "01":
+                continue
+            try:
+                if int(f[2].rsplit(":", 1)[1], 16) != port or not f[9].isdigit():
+                    continue
+            except (ValueError, IndexError):
+                continue
+            inodes.add(f[9])
+    if not inodes:
+        return 0
+    try:
+        pi_pids = {int(n) for n in os.listdir(os.path.join(rundir(), "pi-routine-pids"))
+                   if n.isdigit() and os.path.exists(f"/proc/{n}")}
+    except OSError:
+        pi_pids = set()
+    candidates = set()
+    for d in glob.glob("/proc/[0-9]*"):
+        pid = int(d[6:])
+        if pid in pi_pids:
+            continue
+        try:
+            fds = os.listdir(f"{d}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(f"{d}/fd/{fd}")
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                candidates.add(pid)
+                break
+    n = 0
+    for pid in candidates:
+        try:
+            head = argv_line(pid).split()[0]
+        except (OSError, IndexError):
+            continue
+        # agent CLIs (opencode/claude/agy) keep idle connections to llama-swap; only a routine pi is marked, through
+        # its extension, and other routine clients (scripts) close their connection after each request
+        if head in ("opencode", "claude", "agy"):
+            continue
+        if is_routine_pid(pid):
+            n += 1
+    return n
+
+
 def pid_in_leases(pid, bx):
     """The process runs under one of the live reservations (its systemd scope or below its holder)."""
     if not bx or pid <= 0:
@@ -823,14 +890,12 @@ def owner_used(o, bx, foreign):
     llama-swap request is theirs only when a routines pi request is marked for it; any request beyond those marks
     (another client, a second slot busy) is the owner's."""
     us = usages()
-    if in_flight(o):
-        if not us or any(not is_routine_pid(p) for p in us):
-            return True
-        active = active_routine_requests()
-        if active <= 0 or processing_count(o) > active:
-            return True
     if any(not is_routine_pid(p) for p in us):
         return True
+    if in_flight(o):
+        active = active_routine_requests() + routine_socket_requests()
+        if active <= 0 or processing_count(o) > active:
+            return True
     if any(not pid_in_leases(pid, bx) for pid, _name in foreign or []):
         return True
     return any(b["type"] == "gpu" and (b.get("owner_quiet") or 0) <= 0 for b in bx)
@@ -838,8 +903,8 @@ def owner_used(o, bx, foreign):
 
 def launch_policy(a):
     """(owner quiet, longest wait) of a reservation: explicit options win. A reservation made inside a routines task
-    waits for the owner's quiet period and for a long time by default."""
-    routine = any(os.environ.get(k) for k in ROUTINE_ENV)
+    (environment variable or its systemd unit cgroup) waits for the owner's quiet period and for a long time."""
+    routine = any(os.environ.get(k) for k in ROUTINE_ENV) or is_routine_pid(os.getpid())
     owner_quiet = a.owner_quiet if getattr(a, "owner_quiet", None) is not None else (OWNER_QUIET if routine else 0)
     wait = a.wait if getattr(a, "wait", None) is not None else (ROUTINE_WAIT if routine else 7200)
     return owner_quiet, wait
