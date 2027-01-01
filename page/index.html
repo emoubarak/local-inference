@@ -104,7 +104,7 @@ button svg.i{pointer-events:none}
 .chev{transition:transform .16s var(--ease);transform:rotate(-90deg)}
 [open]>summary .chev{transform:none}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.card{background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0}
+.card{background:transparent;border:0;border-radius:0}
 .row{display:flex;align-items:center;gap:12px;padding:12px 4px;flex-wrap:wrap}
 .row+.row{border-top:1px solid var(--line)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
@@ -168,7 +168,7 @@ summary::-webkit-details-marker{display:none}
 .act>summary{display:inline-flex;align-items:center;justify-content:center}
 .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;background:var(--menu);border-radius:10px;padding:4px;min-width:220px;box-shadow:var(--menu-sh);color:var(--text);display:flex;flex-direction:column;gap:1px}
 .menu.up{top:auto;bottom:calc(100% + 6px)}
-.menu-head{display:grid;gap:2px;padding:8px 9px 9px;margin-bottom:4px;border-bottom:1px solid var(--line);max-width:300px}
+.menu-head{display:grid;gap:2px;padding:8px 9px 9px;margin-bottom:4px;max-width:300px}
 .menu-head b{font-size:13px;font-weight:600;overflow-wrap:anywhere}
 .menu-head .sub{line-height:1.4}
 .menu-head .unit{font-family:var(--mono);font-size:12px;color:var(--faint);overflow-wrap:anywhere}
@@ -187,9 +187,10 @@ summary::-webkit-details-marker{display:none}
 .fold>summary .n{font-family:var(--mono);font-size:12.5px;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
 .fold>summary .chev{color:var(--muted);width:14px;height:14px}
 @media (hover:hover) and (pointer:fine){.fold>summary:hover{color:var(--text)}}
-.empty{margin:0;padding:16px 4px;color:var(--muted);font-size:13px;background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0}
+.empty{margin:0;padding:16px 4px;color:var(--muted);font-size:13px;background:transparent;border:0;border-radius:0}
 .empty button{margin-left:8px}
-.banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:9px 12px;border-radius:var(--r-s);background:var(--badb);color:var(--danger);font-size:13px;font-weight:500;flex-wrap:wrap}
+.banner{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 4px;color:var(--muted);font-size:13px;font-weight:500}
+.banner::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none}
 .banner[hidden]{display:none}
 .banner button{color:var(--text);background:var(--card);border:1px solid var(--line2)}
 .banner button:hover{background:var(--card2)}
@@ -197,7 +198,7 @@ dialog{border:1px solid var(--line2);border-radius:var(--r-m);background:var(--c
 dialog:focus{outline:none}
 dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(4px)}
 dialog[open]{display:flex;flex-direction:column}
-dialog header{padding:10px 12px 10px 18px;margin:0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+dialog header{padding:10px 12px 10px 18px;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dlg-head b{flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
 .dlg-head button{flex:none}
 .dlg-head .pick{flex:1 1 100%}

@@ -98,7 +98,7 @@ egpu serve                                    # the page on http://127.0.0.1:843
 - A web page shows what runs on the card, the iGPU and the processor and who started it (a reservation, a service,
   a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
   hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
-  image and video models.
+  image and video models. Warnings and the pinned model show as quiet inline lines, without banner boxes.
 
 ## Benchmarks
 
