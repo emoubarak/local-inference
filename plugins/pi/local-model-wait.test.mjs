@@ -27,6 +27,7 @@ test("returns at once when the GPU model is ready", async () => {
       calls++;
       return { running: [EMBED, GPU] };
     },
+    now: () => 0, // fixed clock: with the real one, a slow machine counts 1 ms and the test fails at random
     sleep: async () => assert.fail("must not sleep"),
   });
   assert.equal(r.ok, true);
