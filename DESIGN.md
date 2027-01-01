@@ -53,6 +53,8 @@ A quiet instrument panel on an Open Canvas: monochrome precision chrome (Geist S
 - Buttons: 32 px (44 touch), radius 8, weight 500. Row overflow menu is an ellipsis icon SVG in a square button (bottom sheet on phone).
 - Pickers: one theme-matched popover (`.pick`) replaces every native select (theme choice, log container); keyboard Enter/Space/Arrow/Home/End/Escape, `role=combobox` + `role=listbox`.
 - Rows: flat list items inside one surface panel separated by hairlines (no nested cards, no colored left stripes). Status is a dot plus text.
+- Dividers: none around headers (dialog, benchmark tabs, row menu) or at the outer edges of a list; spacing is enough. Hairlines stay between rows.
+- Page statuses (server unreachable, arbiter warnings, pinned model): inline dot or icon plus short text, never a filled box.
 - Library: model tiles without borders; icon, name (wraps, never silently cut), one meta line; running ring + "Running" in ok color.
 
 ## References Measured (2026-12-28)
