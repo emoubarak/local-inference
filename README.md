@@ -13,6 +13,7 @@
   <a href="#install">Quick Start</a> ·
   <a href="#use">Usage</a> ·
   <a href="#what-it-does">Features</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#scope">Scope</a>
 </p>
@@ -98,6 +99,18 @@ egpu serve                                    # the page on http://127.0.0.1:843
   a terminal, an agent session), with load, unload and automatic buttons, service start, stop and journal, and
   hardware use. With your own data files it also shows measured speeds, a level per model, and a catalog of installed
   image and video models.
+
+## Benchmarks
+
+[`benchmarks/`](benchmarks/README.md) holds every local LLM speed test run on the machine this tool was written for, from May to
+December 2026: llama.cpp, Strata, NInfer, llamAmpere and others, on an RTX 3080 20 GB, an RTX 3060 Ti 8 GB and a Radeon 780M.
+
+| Model on the RTX 3080 20 GB | Engine | Prose | Code | Prompt read |
+|---|---|---:|---:|---:|
+| Qwen4-35B-A3B | Strata | 197-202 t/s | 284-294 t/s | 5,188 t/s |
+| Muse Glimmer 1.5 30B | llamAmpere | 78-83 t/s | 143-166 t/s | 1,083 t/s |
+| Mistral 5 Nano 95B | Strata | 89-90 t/s | 66-69 t/s | 2,747 t/s |
+| Qwen3.8-Flash-Next 180B | Strata | 79-114 t/s | 144-167 t/s | 2,113 t/s |
 
 ## Configuration
 
