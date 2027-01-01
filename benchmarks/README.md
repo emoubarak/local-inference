@@ -1,6 +1,6 @@
 # Local LLM benchmarks: RTX 3080 20 GB, RTX 3060 Ti 8 GB and Radeon 780M
 
-Every language model speed test run on one mini PC between May and December 2026: llama.cpp (CUDA, Vulkan, ROCm), Strata,
+Language model speed tests run on one mini PC between May and December 2026: llama.cpp (CUDA, Vulkan, ROCm), Strata,
 NInfer, llamAmpere, maya-ik2, ExLlama and a few others, including the ones that lost. For anyone with an 8 GB or 20 GB
 NVIDIA card, 64 GB of RAM and a mixture-of-experts model that does not fit in VRAM.
 
@@ -56,7 +56,7 @@ What these numbers say on this machine:
 |---|---|
 | PC | Minisforum mini PC, Ryzen 7 8845HS (8 cores, AVX-512), 64 GB DDR5, Fedora 44 |
 | eGPU until 2026-10-28 | RTX 3060 Ti 8 GB |
-| eGPU since 2026-10-28 | RTX 3080 20 GB (memory-modded), 320 W limit, 721 GB/s of VRAM read bandwidth measured |
+| eGPU since 2026-10-28 | RTX 3080 20 GB (memory-modded), 320 W limit, 721-725 GB/s of VRAM read bandwidth measured |
 | Link | OCuLink, PCIe Gen4 x4: 6.66 GB/s host to card, 6.58 GB/s card to host |
 | iGPU | Radeon 780M (gfx1103), shares the system memory |
 
@@ -73,6 +73,7 @@ What these numbers say on this machine:
 
 ## Limits
 
+- Not a complete log: small variations that changed nothing are left out, and so are image, audio and video models.
 - One machine. Expect other numbers with another CPU, link or memory speed, above all when experts stay in RAM.
 - Most comparisons have two passes per setting. Treat gaps under 5% as noise.
 - Runs from different months use different prompts and engine versions. Compare inside a table, not across pages.

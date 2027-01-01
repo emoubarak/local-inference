@@ -29,7 +29,9 @@ Speeds are tokens per second. "Read" is prompt processing, "write" is generation
 
 - **For a mixture of experts that does not fit, tune `-ncmoe` before anything else.** On the same card, Ollama's
   automatic split gave 11 t/s and llama.cpp with `-ncmoe 32` gave 33.
-- **Splitting a model over both GPUs did not help.** It reads faster and writes about four times slower.
+- **Splitting a model over both GPUs depends on the model.** The dense 27B read 45% faster and wrote at the same speed. The 35B
+  mixture of experts read no faster than on the Radeon alone (311 against 309) and wrote about four times slower (7.3 against 28)
+  with this plain layer split. Keeping only experts on the Radeon avoids that: see the last table.
 - **The integrated GPU reads a 35B mixture of experts faster than the 8 GB card did in May**, because all of it fits in
   shared memory.
 

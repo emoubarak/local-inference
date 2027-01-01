@@ -102,7 +102,7 @@ egpu serve                                    # the page on http://127.0.0.1:843
 
 ## Benchmarks
 
-[`benchmarks/`](benchmarks/README.md) holds every local LLM speed test run on the machine this tool was written for, from May to
+[`benchmarks/`](benchmarks/README.md) holds the local LLM speed tests run on the machine this tool was written for, from May to
 December 2026: llama.cpp, Strata, NInfer, llamAmpere and others, on an RTX 3080 20 GB, an RTX 3060 Ti 8 GB and a Radeon 780M.
 
 | Model on the RTX 3080 20 GB | Engine | Prose | Code | Prompt read |
